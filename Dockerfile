@@ -23,8 +23,9 @@ RUN make -j$(nproc)
 # final stage
 FROM alpine:3.21@sha256:87a4361f6c819618a6bafa2ed5228714cb0bb22195d2b49c95eb26799990128a
 ENV LD_LIBRARY_PATH /lib:/usr/lib:/usr/local/lib64
-RUN apk update &&\
-    apk add --no-cache openssl libstdc++ &&\
+# The pinned Alpine 3.21.10 image predates the fix for CVE-2026-140044.
+RUN apk add --no-cache openssl libstdc++ \
+        'busybox>=1.37.0-r15' 'busybox-binsh>=1.37.0-r15' 'ssl_client>=1.37.0-r15' &&\
     adduser -D srt &&\
     mkdir /etc/sls /logs &&\
     chown srt /logs

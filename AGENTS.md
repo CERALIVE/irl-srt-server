@@ -45,6 +45,7 @@ ctest --test-dir build --output-on-failure
 | LIBSRT PIN CONTRACT | [libsrt-pin-contract.md](docs/agents/libsrt-pin-contract.md) |
 | THE THREE CERALIVE SOCKET OPTIONS (`CERALIVE/srt` `srtcore/srt.h`) | [the-three-ceralive-socket-options-ceralive-srt-srtcore-sr.md](docs/agents/the-three-ceralive-socket-options-ceralive-srt-srtcore-sr.md) |
 | CI LANES | [ci-lanes.md](docs/agents/ci-lanes.md) |
+| Alpine base digest and runtime package minimums | `Dockerfile`, [image notes](README.md#ceralive-fork) |
 | BUILD AND TEST (local) | [build-and-test-local.md](docs/agents/build-and-test-local.md) |
 | RELEASE PROCEDURE | [release-procedure.md](docs/agents/release-procedure.md) |
 | ANTI-PATTERNS (things the legacy fork did that this base does NOT) | [anti-patterns-things-the-legacy-fork-did-that-this-base-d.md](docs/agents/anti-patterns-things-the-legacy-fork-did-that-this-base-d.md) |

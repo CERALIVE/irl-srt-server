@@ -45,7 +45,7 @@ struct PublisherPath
         srt_cleanup();
     }
 
-    void open(const std::string &rules)
+    void open(const std::string &rules, bool bonded = false)
     {
         REQUIRE(initialize_logger() == SLS_OK);
         REQUIRE(srt_startup() == 0);
@@ -63,11 +63,12 @@ struct PublisherPath
         const int port = ntohs(address.sin6_port);
         ::close(reservation);
 
-        const std::string conf =
-            "srt {\n worker_threads 1;\n server {\n"
-            " listen_publisher " + std::to_string(port) + ";\n"
-            " backlog 16;\n domain_player play;\n domain_publisher publish;\n"
-            " app {\n app_player live;\n app_publisher live;\n" + rules + "\n }\n }\n}\n";
+        const std::string directive = bonded ? " listen_publisher_srtla " : " listen_publisher ";
+        const std::string conf = "srt {\n worker_threads 1;\n server {\n" + directive + std::to_string(port) +
+                                 ";\n"
+                                 " backlog 16;\n domain_player play;\n domain_publisher publish;\n"
+                                 " app {\n app_player live;\n app_publisher live;\n" +
+                                 rules + "\n }\n }\n}\n";
         char path[] = "dualstack-publisher-XXXXXX";
         const int fd = mkstemp(path);
         REQUIRE(fd >= 0);
@@ -88,6 +89,8 @@ struct PublisherPath
         pending->set_map_pusher(&pushers);
         pending->set_map_data("publish/live", &data);
         pending->set_listener_type(true);
+        if (bonded)
+            pending->set_srtla_mode(true);
         pending->set_port_override(port);
         REQUIRE(pending->init() == SLS_OK);
         REQUIRE(pending->start() == SLS_OK);
@@ -95,6 +98,10 @@ struct PublisherPath
         pending.release();
         listener = roles.pop();
         REQUIRE(listener != nullptr);
+        bool patches = false;
+        int option_size = sizeof(patches);
+        REQUIRE(srt_getsockflag(listener->get_fd(), SRTO_SRTLAPATCHES, &patches, &option_size) == 0);
+        REQUIRE(patches == bonded);
         poll = srt_epoll_create();
         REQUIRE(poll >= 0);
         const int events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
@@ -203,5 +210,25 @@ TEST_CASE("publisher ACL runtime covers native IPv6 wildcard and mapped IPv4 pat
     {
         path.open(deny6 + " allow publish all;");
         path.publish(AF_INET, true);
+    }
+    SUBCASE("bonded native IPv6 publisher passes its exact allow")
+    {
+        path.open(allow6 + " deny publish all;", true);
+        path.publish(AF_INET6, true);
+    }
+    SUBCASE("bonded native IPv6 publisher cannot use the IPv4 allow")
+    {
+        path.open(allow4 + " deny publish all;", true);
+        path.publish(AF_INET6, false);
+    }
+    SUBCASE("bonded mapped IPv4 publisher passes its exact allow")
+    {
+        path.open(allow4 + " deny publish all;", true);
+        path.publish(AF_INET, true);
+    }
+    SUBCASE("bonded mapped IPv4 publisher cannot use the IPv6 allow")
+    {
+        path.open(allow6 + " deny publish all;", true);
+        path.publish(AF_INET, false);
     }
 }

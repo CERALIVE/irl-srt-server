@@ -152,8 +152,14 @@ done
 wait_until 5 hook_count_at_least '.on_event == "on_close" and (.remote_port | test("^4710[1-3]$"))' 3 ||
     fail "refused authorized readers were not released with on_close"
 grep -q "refused authorized player" "$SERVER_LOG" || fail "no authorization-time refusal logged"
-start_reader fast47202 --streamid play/live/kick --bind-port 47202 --duration-ms 10000
-wait_until 5 reader_closed fast47202 0 || fail "a third authorized reader was admitted past the limit"
+# Check the listener's decision separately. During connect, libsrt can discard
+# an immediate SHUTDOWN and detect closure only after its 5 s peer-idle timer.
+# Keep the reader's own duration well beyond both waits: it also emits closed.
+start_reader fast47202 --streamid play/live/kick --bind-port 47202 --duration-ms 20000
+wait_until 5 grep -Fq ":47202], stream=$STREAM_KEY, player limit reached (2/2)." "$SERVER_LOG" ||
+    fail "the listener did not refuse the third reader at the player limit"
+wait_until 10 reader_closed fast47202 0 || fail "the over-limit reader stayed connected"
+[[ "$(hook_count "$(slow_hook 47202)")" == 0 ]] || fail "the over-limit reader reached the webhook"
 (( $(reader_total fast47202 0) == 0 )) || fail "the over-limit reader received media"
 pass "the limit still caps authorized players: over-limit readers are refused and never sent media"
 
@@ -168,9 +174,11 @@ for port in 47111 47112 47113 47114; do
 done
 wait_until 10 hook_count_at_least "$(slow_hook '4711[1-4]')" 4 || fail "four pending readers did not reach the webhook"
 start_reader slow47115 --streamid play/live/kick --bind-port 47115 --duration-ms 20000
-wait_until 5 reader_closed slow47115 0 || fail "a fifth pending reader was not refused by the pending cap"
+wait_until 5 grep -q ':47115].*pending players per stream at cap' "$SERVER_LOG" ||
+    fail "a fifth pending reader was not refused by the pending cap"
+wait_until 10 reader_closed slow47115 0 || fail "the pending-capped reader stayed connected"
+(( $(reader_total slow47115 0) == 0 )) || fail "the pending-capped reader received media"
 [[ "$(hook_count '.on_event == "on_connect" and .remote_port == "47115"')" == 0 ]] || fail "the pending-capped reader reached the webhook"
-grep -q "pending players per stream at cap" "$SERVER_LOG" || fail "no pending-cap refusal logged"
 pass "the per-stream pending cap refused a fifth pending reader before any webhook call"
 
 settled() { reader_closed "$1" 0 || reader_at_least "$1" 0 16384; }

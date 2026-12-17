@@ -25,6 +25,10 @@ python3() {
 	[[ "$scenario" != driver ]] || return 2
 	# Like LLVM 14, forward the child's output but not its exit status.
 	while [[ "$1" != -clang-tidy-binary ]]; do shift; done
+	if [[ "$scenario" == unrunnable ]]; then
+		echo "Failed: [Errno 13] Permission denied: '$2'" >&2
+		return 0
+	fi
 	"$2" || return 0
 }
 export -f git python3
@@ -40,12 +44,15 @@ chmod +x clang-tidy
 for mode in tidy format; do
 	scenario=clean bash scripts/check-clang-diff.sh "$mode"
 	failures=(fetch merge-base empty crash finding)
-	if [[ "$mode" == tidy ]]; then failures+=(diff driver); fi
+	if [[ "$mode" == tidy ]]; then failures+=(diff driver unrunnable); fi
 	for scenario in "${failures[@]}"; do
 		if scenario="$scenario" bash scripts/check-clang-diff.sh "$mode" >result.log 2>&1; then
 			cat result.log
 			echo "Unexpected pass: $mode $scenario" >&2
 			exit 1
+		fi
+		if [[ "$scenario" == merge-base || "$scenario" == empty ]]; then
+			grep -Fqx "::error::no merge base with origin/$BASE_REF" result.log
 		fi
 	done
 done

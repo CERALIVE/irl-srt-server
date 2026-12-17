@@ -2,8 +2,10 @@
 set -euo pipefail
 
 git fetch --no-tags origin "refs/heads/${BASE_REF:?}:refs/remotes/origin/$BASE_REF"
-base=$(git merge-base "origin/$BASE_REF" HEAD)
-test -n "$base"
+if ! base=$(git merge-base "origin/$BASE_REF" HEAD) || [[ -z "$base" ]]; then
+	echo "::error::no merge base with origin/$BASE_REF" >&2
+	exit 1
+fi
 head=$(git rev-parse HEAD)
 if [[ "$base" == "$head" ]]; then
 	echo "No changes since $base."

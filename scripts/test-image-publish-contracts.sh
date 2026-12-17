@@ -34,7 +34,9 @@ trap 'rm -rf "${fixture_root}"' EXIT
 
 cat > "${fixture_root}/srt_server" <<'MOCK'
 #!/bin/sh
+[ "$(readlink /proc/$$/fd/0)" = /dev/null ] || exit 3
 printf '%s\n' "$BOOT_LOG"
+exit "${MOCK_STATUS:-0}"
 MOCK
 chmod +x "${fixture_root}/srt_server"
 (
@@ -42,7 +44,11 @@ chmod +x "${fixture_root}/srt_server"
 	verify="${repo_root}/scripts/verify-image-libsrt.sh"
 	banner="Initialized libsrt v1.5.7"
 	listener="type=publisher-srtla srtla_patches=on"
-	BOOT_LOG="${banner}"$'\n'"${listener}" sh -s < "$verify"
+	# Only emit a valid boot log if the server cannot consume the sh -s script.
+	valid_log="${banner}"$'\n'"${listener}"
+	BOOT_LOG="$valid_log" sh -s < "$verify"
+	expect_failure "server crash after successful startup" \
+		env BOOT_LOG="$valid_log" MOCK_STATUS=139 sh -s < "$verify"
 	expect_failure "configuration rejected after banner" \
 		env BOOT_LOG="${banner}"$'\nCould not read configuration file, exiting.' sh -s < "$verify"
 	expect_failure "missing libsrt banner" env BOOT_LOG="$listener" sh -s < "$verify"

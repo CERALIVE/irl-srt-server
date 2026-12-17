@@ -60,19 +60,9 @@ jobs:
       # Haivision build defines. The absence of the setsockopt failure line is
       # asserted explicitly so a future log-level change cannot turn a real failure
       # into a silent pass.
-      # The shipped sls.conf carries CRLF line endings that the conf parser rejects,
-      # so it is normalized into a scratch copy before booting. timeout's SIGTERM is
-      # handled as a clean shutdown, so libc flushes the captured stdout.
       - name: Verify the image links the pinned CERALIVE libsrt
         run: |
-          docker run --rm --entrypoint sh irl-srt-server:ci -c '
-            sed "s/\r$//" /etc/sls/sls.conf > /tmp/sls.conf
-            timeout 6 srt_server -c /tmp/sls.conf > /tmp/boot.log 2>&1 || true
-            cat /tmp/boot.log
-            grep -q "Initialized libsrt v1.5.7" /tmp/boot.log
-            grep -q "srtla_patches=on" /tmp/boot.log
-            ! grep -q "SRTO_SRTLAPATCHES failure" /tmp/boot.log
-          '
+          docker run --rm -i --entrypoint sh irl-srt-server:ci -s < scripts/verify-image-libsrt.sh
 
       # Fail the build on any HIGH/CRITICAL OS/library CVE in the produced
       # image. ignore-unfixed keeps the gate on actionable (patch-available)

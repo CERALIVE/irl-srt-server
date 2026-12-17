@@ -33,6 +33,8 @@ Both Clang diff checks require a resolved merge base and fail on tool errors. Ru
 
 CI resolves external actions in both `build-check.yml` and `publish-image.yml`. For annotated releases, pin the commit SHA, not the tag object's SHA.
 
+Both image workflows run `scripts/verify-image-libsrt.sh` with a minimal SRTLA publisher configuration. The check requires the exact libsrt version banner and `srtla_patches=on` and rejects any `SRTO_SRTLAPATCHES failure`. It does not test the default configuration.
+
 **Relay pushers.** An asynchronous connect is not ready for media until its socket is `SRTS_CONNECTED`. While `SRTS_CONNECTING`, the pusher yields to the existing worker tick without draining the publisher ring. Failed or timed-out connections use the existing close and manager reconnect path; they do not block other sessions.
 
 ## Requirements

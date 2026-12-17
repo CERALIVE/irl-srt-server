@@ -119,9 +119,9 @@ startup log:
 - no `SRTO_SRTLAPATCHES failure`
 
 `srtla_patches=on` is only reachable if `srt_setsockopt` accepted the fork-only option, so
-it is the runtime proof that the image links the CERALIVE libsrt. The shipped `sls.conf`
-carries CRLF line endings that the parser rejects; the gate normalizes it into a scratch
-copy first.
+it is the runtime proof that the image links the CERALIVE libsrt. Both image gates run
+`scripts/verify-image-libsrt.sh` with a temporary single-listener configuration, not
+the shipped `sls.conf`.
 
 The publish job cannot start unless both architecture gates and the repository contract
 checks pass.

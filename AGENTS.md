@@ -28,6 +28,7 @@ Cloud-edge SRT receiver and re-server downstream of SRTLA. Uses installed system
 bash scripts/check-action-refs.sh
 bash scripts/check-tracked-workspace-evidence.sh
 bash scripts/check-srt-pin.sh
+bash scripts/test-clang-diff.sh
 bash scripts/test-image-publish-contracts.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSLS_BUILD_TESTS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_FLAGS="-Werror=return-type -Werror=format-security -Werror=nonnull -Werror=address -Werror=sizeof-pointer-memaccess"
 cmake --build build -j

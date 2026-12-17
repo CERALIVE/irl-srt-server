@@ -29,6 +29,8 @@ The runtime stage requires Alpine's `busybox`, `busybox-binsh` and `ssl_client` 
 
 **CI.** `ci.yml` runs the repository contract scripts, a `debug` / `asan-ubsan` / `tsan` matrix on the pinned CERALIVE/srt (full ctest plus the publisher-authorization E2E), the stock-libsrt negative leg, clang-tidy, clang-format, a 60 s libFuzzer smoke per target, and a report-only coverage job. `build-check.yml` builds the production `Dockerfile` for `amd64` and `arm64`, verifies the shipped binary links the pin, and runs Trivy, SBOM, and CodeQL. `publish-image.yml` is manual and is the only thing that publishes.
 
+Both Clang diff checks require a resolved merge base and fail on tool errors. Run `bash scripts/test-clang-diff.sh` to exercise the gates without building the server.
+
 **Relay pushers.** An asynchronous connect is not ready for media until its socket is `SRTS_CONNECTED`. While `SRTS_CONNECTING`, the pusher yields to the existing worker tick without draining the publisher ring. Failed or timed-out connections use the existing close and manager reconnect path; they do not block other sessions.
 
 ## Requirements

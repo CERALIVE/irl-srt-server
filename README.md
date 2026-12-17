@@ -23,6 +23,8 @@ Stock Haivision libsrt does not declare `SRTO_SRTLAPATCHES`, so this source does
 
 **Image.** The production image is `ghcr.io/ceralive/irl-srt-server:<PROJECT_VERSION>`, where PROJECT_VERSION comes from `CMakeLists.txt`. The published version is `3.2.0`, a CERALIVE minor release for the fork-only player admission and logging changes (PR #28), published on 2026-11-07 as `ghcr.io/ceralive/irl-srt-server:3.2.0` with git tag `v3.2.0`; the previous baseline was `3.1.1`. Tags are semver and immutable; the same manifest is also tagged `sha-<commit>`. A successful publication run and both live tags resolving to its signed digest are the release receipt; `docs/IMAGE-RELEASE.md` is the procedure. The SRTLA listener's effective CERALIVE options are **118 on, 119 = 2, 120 on**.
 
+The runtime stage requires Alpine's `busybox`, `busybox-binsh` and `ssl_client` at `1.37.0-r15` or newer because the pinned base predates the fix for CVE-2026-140044.
+
 **Branches.** `main` is the canonical and GitHub default branch; push and PR CI target it, and image publication validates `origin/main` and the `refs/heads/main` signing identity. The previous canonical history is preserved at `legacy` (`ae229f9`); it must not be force-pushed or deleted.
 
 **CI.** `ci.yml` runs the repository contract scripts, a `debug` / `asan-ubsan` / `tsan` matrix on the pinned CERALIVE/srt (full ctest plus the publisher-authorization E2E), the stock-libsrt negative leg, clang-tidy, clang-format, a 60 s libFuzzer smoke per target, and a report-only coverage job. `build-check.yml` builds the production `Dockerfile` for `amd64` and `arm64`, verifies the shipped binary links the pin, and runs Trivy, SBOM, and CodeQL. `publish-image.yml` is manual and is the only thing that publishes.

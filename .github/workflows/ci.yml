@@ -23,7 +23,10 @@ jobs:
       - name: Check external action references are resolvable
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-action-refs.sh
+        run: |
+          set -e
+          bash scripts/check-action-refs.sh .github/workflows/build-check.yml
+          bash scripts/check-action-refs.sh .github/workflows/publish-image.yml
 
       - name: Check tracked workspace evidence boundary
         run: bash scripts/check-tracked-workspace-evidence.sh

@@ -31,6 +31,8 @@ The runtime stage requires Alpine's `busybox`, `busybox-binsh` and `ssl_client` 
 
 Both Clang diff checks require a resolved merge base and fail on tool errors. Run `bash scripts/test-clang-diff.sh` to exercise the gates without building the server.
 
+CI resolves external actions in both `build-check.yml` and `publish-image.yml`. For annotated releases, pin the commit SHA, not the tag object's SHA.
+
 **Relay pushers.** An asynchronous connect is not ready for media until its socket is `SRTS_CONNECTED`. While `SRTS_CONNECTING`, the pusher yields to the existing worker tick without draining the publisher ring. Failed or timed-out connections use the existing close and manager reconnect path; they do not block other sessions.
 
 ## Requirements

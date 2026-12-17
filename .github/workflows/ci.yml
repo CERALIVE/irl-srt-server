@@ -21,9 +21,11 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Check external action references are resolvable
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-action-refs.sh
+        run: |
+          set -e
+          bash scripts/check-action-refs.sh .github/workflows/build-check.yml
+          bash scripts/check-action-refs.sh .github/workflows/ci.yml
+          bash scripts/check-action-refs.sh .github/workflows/publish-image.yml
 
       - name: Check tracked workspace evidence boundary
         run: bash scripts/check-tracked-workspace-evidence.sh
@@ -31,9 +33,10 @@ jobs:
       - name: Check srt build-input pins agree
         run: bash scripts/check-srt-pin.sh
 
+      - name: Check Clang diff gate failures
+        run: bash scripts/test-clang-diff.sh
+
       - name: Check immutable image publication contract
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: bash scripts/test-image-publish-contracts.sh
 
   build-and-test:
@@ -425,25 +428,9 @@ jobs:
       # On a push to the default branch (merge-base == HEAD) the diff is empty
       # and the gate is a no-op; it bites on feature branches / PRs.
       - name: clang-tidy diff gate (new findings only)
-        run: |
-          BASE_REF="${{ github.base_ref }}"
-          if [ -z "$BASE_REF" ]; then BASE_REF="${{ github.event.repository.default_branch }}"; fi
-          git fetch --no-tags origin "$BASE_REF" || true
-          MERGE_BASE=$(git merge-base "origin/$BASE_REF" HEAD 2>/dev/null || true)
-          if [ -z "$MERGE_BASE" ] || [ "$MERGE_BASE" = "$(git rev-parse HEAD)" ]; then
-            echo "No base diff (merge-base unresolved or == HEAD); nothing new to gate."
-            exit 0
-          fi
-          echo "Gating NEW clang-tidy findings on $MERGE_BASE..HEAD (base: $BASE_REF)"
-          git diff -U0 "$MERGE_BASE" HEAD -- src/core src/srt-live-server.cpp src/srt-live-client.cpp \
-            | python3 /usr/local/bin/clang-tidy-diff.py \
-                -p1 -path build-tidy -clang-tidy-binary clang-tidy -quiet \
-            2>&1 | tee clang-tidy-diff.log
-          if grep -qE ': (warning|error):' clang-tidy-diff.log; then
-            echo "::error::clang-tidy reported NEW findings on changed lines (see clang-tidy-diff.log)."
-            exit 1
-          fi
-          echo "No new clang-tidy findings on changed lines."
+        env:
+          BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
+        run: bash scripts/check-clang-diff.sh tidy
 
   # Style gate, scoped to changed lines. The tree predates the formatter, so a
   # repo-wide `clang-format --dry-run --Werror` would be all noise; instead
@@ -473,26 +460,9 @@ jobs:
           git clang-format -h >/dev/null 2>&1 && echo "git clang-format available"
 
       - name: clang-format check (changed lines in src/)
-        run: |
-          BASE_REF="${{ github.base_ref }}"
-          if [ -z "$BASE_REF" ]; then BASE_REF="${{ github.event.repository.default_branch }}"; fi
-          git fetch --no-tags origin "$BASE_REF" || true
-          MERGE_BASE=$(git merge-base "origin/$BASE_REF" HEAD 2>/dev/null || true)
-          if [ -z "$MERGE_BASE" ] || [ "$MERGE_BASE" = "$(git rev-parse HEAD)" ]; then
-            echo "No base diff (merge-base unresolved or == HEAD); nothing to check."
-            exit 0
-          fi
-          echo "Checking clang-format on src/ lines changed since $MERGE_BASE (base: $BASE_REF)"
-          DIFF=$(git clang-format --binary clang-format --diff "$MERGE_BASE" -- src/ 2>/dev/null || true)
-          if [ -z "$DIFF" ] \
-            || [ "$DIFF" = "no modified files to format" ] \
-            || [ "$DIFF" = "clang-format did not modify any files" ]; then
-            echo "clang-format: changed lines in src/ are correctly formatted."
-            exit 0
-          fi
-          echo "$DIFF"
-          echo "::error::clang-format would reformat changed lines in src/. Locally run: git clang-format $MERGE_BASE -- src/"
-          exit 1
+        env:
+          BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
+        run: bash scripts/check-clang-diff.sh format
 
   # Time-boxed libFuzzer smoke run. Builds the clang-only SLS_FUZZ flavor against the
   # SAME canonical libsrt as the Dockerfile (CERALIVE/srt, pinned by commit) and runs

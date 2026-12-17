@@ -26,8 +26,11 @@ Cloud-edge SRT receiver and re-server downstream of SRTLA. Uses installed system
 
 ```bash
 bash scripts/check-action-refs.sh
+bash scripts/check-action-refs.sh .github/workflows/build-check.yml
+bash scripts/check-action-refs.sh .github/workflows/ci.yml
 bash scripts/check-tracked-workspace-evidence.sh
 bash scripts/check-srt-pin.sh
+bash scripts/test-clang-diff.sh
 bash scripts/test-image-publish-contracts.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSLS_BUILD_TESTS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_FLAGS="-Werror=return-type -Werror=format-security -Werror=nonnull -Werror=address -Werror=sizeof-pointer-memaccess"
 cmake --build build -j
@@ -45,6 +48,7 @@ ctest --test-dir build --output-on-failure
 | LIBSRT PIN CONTRACT | [libsrt-pin-contract.md](docs/agents/libsrt-pin-contract.md) |
 | THE THREE CERALIVE SOCKET OPTIONS (`CERALIVE/srt` `srtcore/srt.h`) | [the-three-ceralive-socket-options-ceralive-srt-srtcore-sr.md](docs/agents/the-three-ceralive-socket-options-ceralive-srt-srtcore-sr.md) |
 | CI LANES | [ci-lanes.md](docs/agents/ci-lanes.md) |
+| Public action refs | `scripts/check-action-refs.sh` (anonymous Git only) |
 | Build and release image boot checks | `scripts/verify-image-libsrt.sh`, `scripts/test-image-publish-contracts.sh` |
 | Alpine base digest and runtime package minimums | `Dockerfile`, [image notes](README.md#ceralive-fork) |
 | BUILD AND TEST (local) | [build-and-test-local.md](docs/agents/build-and-test-local.md) |

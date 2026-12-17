@@ -231,6 +231,7 @@ mutate_and_expect_failure() {
 
 ruby "${workflow_checker}" "${workflow}"
 bash "${action_ref_checker}" "${workflow}"
+bash "${repo_root}/scripts/test-action-refs.sh"
 mutate_and_expect_failure "test-dependency" 's/needs: release-gate/needs: []/'
 mutate_and_expect_failure "source-guard" 's|bash scripts/validate-image-release.sh|bash scripts/missing-release-guard.sh|'
 mutate_and_expect_failure "packages-permission" '/packages: write/d'

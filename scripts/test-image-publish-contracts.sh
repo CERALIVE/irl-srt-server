@@ -32,6 +32,25 @@ expect_failure() {
 fixture_root="$(mktemp -d)"
 trap 'rm -rf "${fixture_root}"' EXIT
 
+cat > "${fixture_root}/srt_server" <<'MOCK'
+#!/bin/sh
+printf '%s\n' "$BOOT_LOG"
+MOCK
+chmod +x "${fixture_root}/srt_server"
+(
+	export PATH="${fixture_root}:${PATH}"
+	verify="${repo_root}/scripts/verify-image-libsrt.sh"
+	banner="Initialized libsrt v1.5.7"
+	listener="type=publisher-srtla srtla_patches=on"
+	BOOT_LOG="${banner}"$'\n'"${listener}" sh -s < "$verify"
+	expect_failure "configuration rejected after banner" \
+		env BOOT_LOG="${banner}"$'\nCould not read configuration file, exiting.' sh -s < "$verify"
+	expect_failure "missing libsrt banner" env BOOT_LOG="$listener" sh -s < "$verify"
+	expect_failure "wrong libsrt version" env BOOT_LOG="${banner}0"$'\n'"${listener}" sh -s < "$verify"
+	expect_failure "socket option failure despite both markers" \
+		env BOOT_LOG="${banner}"$'\n'"${listener}"$'\nSRTO_SRTLAPATCHES failure' sh -s < "$verify"
+)
+
 git_fixture="${fixture_root}/git"
 git init -q -b main "${git_fixture}"
 git -C "${git_fixture}" config user.name "Contract Fixture"

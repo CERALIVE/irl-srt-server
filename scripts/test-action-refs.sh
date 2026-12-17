@@ -39,9 +39,10 @@ if check 0000000000000000000000000000000000000000; then
 	echo "Accepted a nonexistent commit" >&2
 	exit 1
 fi
-for ref in aa104aeac141d90fb11544e4af23b56c89c836da --refetch main; do
+# The untagged upstream commit stays fetchable even if the fork disappears.
+for ref in aa104aeac141d90fb11544e4af23b56c89c836da 0f9f3aa320cb53abeb534aeb54048075d9697a0e --refetch main; do
 	if check "$ref" actions/checkout; then
-		echo "Accepted a fork-only commit, option or branch: $ref" >&2
+		echo "Accepted an untagged commit, option or branch: $ref" >&2
 		exit 1
 	fi
 done

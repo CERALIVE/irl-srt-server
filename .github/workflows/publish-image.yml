@@ -77,20 +77,11 @@ jobs:
       # bring up the SRTLA listener with SRTO_SRTLAPATCHES ACCEPTED — that last
       # line is what distinguishes the CERALIVE fork from a stock libsrt, which
       # cannot even compile this source (see the ci.yml stock-libsrt leg).
-      # The shipped sls.conf carries CRLF line endings that the conf parser
-      # rejects, so it is normalized into a scratch copy before booting.
       - name: Verify production image
         run: |
           image="irl-srt-server:release-gate-${{ matrix.arch }}"
           docker run --rm --entrypoint sh "${image}" -c 'ls -l /usr/local/bin/srt_server'
-          docker run --rm --entrypoint sh "${image}" -c '
-            sed "s/\r$//" /etc/sls/sls.conf > /tmp/sls.conf
-            timeout 6 srt_server -c /tmp/sls.conf > /tmp/boot.log 2>&1 || true
-            cat /tmp/boot.log
-            grep -q "Initialized libsrt v1.5.7" /tmp/boot.log
-            grep -q "srtla_patches=on" /tmp/boot.log
-            ! grep -q "SRTO_SRTLAPATCHES failure" /tmp/boot.log
-          '
+          docker run --rm -i --entrypoint sh "${image}" -s < scripts/verify-image-libsrt.sh
 
   publish:
     name: Publish and sign immutable manifest

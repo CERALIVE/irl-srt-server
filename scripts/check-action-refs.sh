@@ -19,14 +19,24 @@ resolve_ref() {
 	fi
 
 	# Isolate each public fetch from checkout credentials and earlier objects.
-	local dir
+	local dir url="https://github.com/${repository}.git"
 	dir=$(mktemp -d "$work/repo.XXXXXXXX") || return
 	local -a public_git=(env -i PATH="$PATH" HOME="$dir" GIT_CONFIG_NOSYSTEM=1
-		GIT_TERMINAL_PROMPT=0 GIT_MASTER=1 git -C "$dir")
+		GIT_TERMINAL_PROMPT=0 git -C "$dir")
 	"${public_git[@]}" init --bare -q || return
-	"${public_git[@]}" check-ref-format "refs/heads/$ref" || return
+	if [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
+		# A fork-only object can be fetched through the upstream URL.
+		timeout "$timeout_seconds" "${public_git[@]}" ls-remote --tags -- "$url" > "$dir/tags" || return
+		if ! grep -q "^${ref,,}[[:space:]]refs/tags/" "$dir/tags"; then
+			echo "$ref is not advertised by an upstream tag in $repository" >&2
+			return 1
+		fi
+	else
+		ref="refs/tags/$ref"
+		"${public_git[@]}" check-ref-format "$ref" || return
+	fi
 	timeout "$timeout_seconds" "${public_git[@]}" fetch -q --depth=1 --no-tags --filter=tree:0 \
-		-- "https://github.com/${repository}.git" "$ref" || return
+		-- "$url" "$ref" || return
 	"${public_git[@]}" rev-parse --verify 'FETCH_HEAD^{commit}'
 }
 
@@ -58,9 +68,13 @@ ruby -ryaml -e '
 	' "${workflow}" > "${refs_file}"
 
 checked=0
+declare -A resolved=()
 while IFS=$'\t' read -r action repository ref; do
 	[[ -n "${action}" ]] || continue
-	if resolved_sha="$(resolve_ref "${repository}" "${ref}" 2>&1)"; then
+	key="$repository@$ref"
+	if [[ -n "${resolved[$key]:-}" ]]; then
+		resolved_sha="${resolved[$key]}"
+	elif resolved_sha="$(resolve_ref "${repository}" "${ref}" 2>&1)"; then
 		# Named tags may peel to a commit; a SHA pin must already be that commit.
 		if [[ ! "$resolved_sha" =~ ^[0-9a-f]{40}$ ]] ||
 			[[ "$ref" =~ ^[0-9a-fA-F]{40}$ && "${ref,,}" != "$resolved_sha" ]]; then
@@ -68,7 +82,7 @@ while IFS=$'\t' read -r action repository ref; do
 				"${action}" "${resolved_sha}" >&2
 			exit 1
 		fi
-		printf 'resolved %s -> %s\n' "${action}" "${resolved_sha}"
+		resolved[$key]=$resolved_sha
 	else
 		status=$?
 		printf 'action reference check: cannot resolve %s (status %s)\n' \
@@ -76,6 +90,7 @@ while IFS=$'\t' read -r action repository ref; do
 		printf '%s\n' "${resolved_sha}" >&2
 		exit 1
 	fi
+	printf 'resolved %s -> %s\n' "${action}" "${resolved_sha}"
 	checked=$((checked + 1))
 done < "${refs_file}"
 

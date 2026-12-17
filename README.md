@@ -31,7 +31,7 @@ The runtime stage requires Alpine's `busybox`, `busybox-binsh` and `ssl_client` 
 
 Both Clang diff checks require a resolved merge base and fail on tool errors. Run `bash scripts/test-clang-diff.sh` to exercise the gates without building the server.
 
-CI resolves public actions in `build-check.yml` and `publish-image.yml` with anonymous Git fetches. Named tags resolve to commits. A full SHA must match the commit itself, not an annotated tag object.
+CI checks public actions in `build-check.yml`, `ci.yml` and `publish-image.yml` using anonymous Git. Named refs must be tags. A full SHA must be a commit advertised by an upstream tag, not a tag object or a commit available only through a fork.
 
 Both image workflows run `scripts/verify-image-libsrt.sh` with a minimal SRTLA publisher configuration. The check requires the exact libsrt version banner and `srtla_patches=on` and rejects any `SRTO_SRTLAPATCHES failure`. It does not test the default configuration.
 

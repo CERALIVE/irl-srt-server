@@ -27,6 +27,7 @@ Cloud-edge SRT receiver and re-server downstream of SRTLA. Uses installed system
 ```bash
 bash scripts/check-action-refs.sh
 bash scripts/check-action-refs.sh .github/workflows/build-check.yml
+bash scripts/check-action-refs.sh .github/workflows/ci.yml
 bash scripts/check-tracked-workspace-evidence.sh
 bash scripts/check-srt-pin.sh
 bash scripts/test-clang-diff.sh

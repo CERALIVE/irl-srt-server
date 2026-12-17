@@ -24,6 +24,7 @@ jobs:
         run: |
           set -e
           bash scripts/check-action-refs.sh .github/workflows/build-check.yml
+          bash scripts/check-action-refs.sh .github/workflows/ci.yml
           bash scripts/check-action-refs.sh .github/workflows/publish-image.yml
 
       - name: Check tracked workspace evidence boundary

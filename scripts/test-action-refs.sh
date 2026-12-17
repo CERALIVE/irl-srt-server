@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-workflow=$(mktemp)
-trap 'rm -f "$workflow"' EXIT
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+workflow="$work/action.yml"
+
+# Fully qualified tag names also mask a missing option terminator.
+# Require the terminator on successful fetches, then run the real Git.
+cat > "$work/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" fetch "* && "${*: -3:1}" != -- ]]; then
+	echo 'Missing -- before fetch URL and ref' >&2
+	exit 1
+fi
+PATH=${PATH#*:} exec git "$@"
+EOF
+chmod +x "$work/git"
+export PATH="$work:$PATH"
 
 # The name and the raw tag object both fetch successfully, but only the
 # name may resolve to a different SHA (the underlying commit).
 tag=a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
 commit=ed142fd0673e97e23eac54620cfb913e5ce36c25
 check() {
-	printf 'uses: aquasecurity/trivy-action@%s\n' "$1" > "$workflow"
+	printf 'uses: %s@%s\n' "${2:-aquasecurity/trivy-action}" "$1" > "$workflow"
 	bash scripts/check-action-refs.sh "$workflow"
 }
 
@@ -25,4 +39,10 @@ if check 0000000000000000000000000000000000000000; then
 	echo "Accepted a nonexistent commit" >&2
 	exit 1
 fi
+for ref in aa104aeac141d90fb11544e4af23b56c89c836da --refetch main; do
+	if check "$ref" actions/checkout; then
+		echo "Accepted a fork-only commit, option or branch: $ref" >&2
+		exit 1
+	fi
+done
 echo 'Action pin contracts: PASS'

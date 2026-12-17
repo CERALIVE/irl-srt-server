@@ -18,17 +18,21 @@ resolve_ref() {
 		return
 	fi
 
-	local encoded_ref
-	encoded_ref="$(
-		ruby -ruri -e 'puts URI.encode_www_form_component(ARGV.fetch(0))' "${ref}"
-	)"
-	timeout "${timeout_seconds}" gh api \
-		"repos/${repository}/commits/${encoded_ref}" \
-		--jq .sha
+	# Isolate each public fetch from checkout credentials and earlier objects.
+	local dir
+	dir=$(mktemp -d "$work/repo.XXXXXXXX") || return
+	local -a public_git=(env -i PATH="$PATH" HOME="$dir" GIT_CONFIG_NOSYSTEM=1
+		GIT_TERMINAL_PROMPT=0 GIT_MASTER=1 git -C "$dir")
+	"${public_git[@]}" init --bare -q || return
+	"${public_git[@]}" check-ref-format "refs/heads/$ref" || return
+	timeout "$timeout_seconds" "${public_git[@]}" fetch -q --depth=1 --no-tags --filter=tree:0 \
+		-- "https://github.com/${repository}.git" "$ref" || return
+	"${public_git[@]}" rev-parse --verify 'FETCH_HEAD^{commit}'
 }
 
-refs_file="$(mktemp)"
-trap 'rm -f "${refs_file}"' EXIT
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+refs_file="$work/refs"
 
 ruby -ryaml -e '
 		def each_value(value, &block)
@@ -47,7 +51,7 @@ ruby -ryaml -e '
 		each_value(workflow) do |action|
 		  next if action.start_with?("./", "docker://")
 
-		  match = action.match(%r{\A([^/\s]+/[^/@\s]+)(?:/[^@\s]+)*@([^@\s]+)\z})
+		  match = action.match(%r{\A([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)(?:/[^@\s]+)*@([^@\s]+)\z})
 		  abort("action reference check: malformed external action #{action}") unless match
 		  puts [action, match[1], match[2]].join("\t")
 		end
@@ -57,11 +61,13 @@ checked=0
 while IFS=$'\t' read -r action repository ref; do
 	[[ -n "${action}" ]] || continue
 	if resolved_sha="$(resolve_ref "${repository}" "${ref}" 2>&1)"; then
-		[[ "${resolved_sha}" =~ ^[0-9a-f]{40}$ ]] || {
+		# Named tags may peel to a commit; a SHA pin must already be that commit.
+		if [[ ! "$resolved_sha" =~ ^[0-9a-f]{40}$ ]] ||
+			[[ "$ref" =~ ^[0-9a-fA-F]{40}$ && "${ref,,}" != "$resolved_sha" ]]; then
 			printf 'action reference check: %s resolved to invalid commit %q\n' \
 				"${action}" "${resolved_sha}" >&2
 			exit 1
-		}
+		fi
 		printf 'resolved %s -> %s\n' "${action}" "${resolved_sha}"
 	else
 		status=$?

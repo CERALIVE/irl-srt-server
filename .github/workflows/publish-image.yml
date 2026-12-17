@@ -52,8 +52,6 @@ jobs:
             "${RELEASE_TAG}" "${EXPECTED_SHA}" "${GITHUB_REF}" "origin/main"
 
       - name: Check repository contracts
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           bash scripts/check-tracked-workspace-evidence.sh
           bash scripts/check-srt-pin.sh

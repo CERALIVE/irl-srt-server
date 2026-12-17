@@ -47,6 +47,7 @@ ctest --test-dir build --output-on-failure
 | LIBSRT PIN CONTRACT | [libsrt-pin-contract.md](docs/agents/libsrt-pin-contract.md) |
 | THE THREE CERALIVE SOCKET OPTIONS (`CERALIVE/srt` `srtcore/srt.h`) | [the-three-ceralive-socket-options-ceralive-srt-srtcore-sr.md](docs/agents/the-three-ceralive-socket-options-ceralive-srt-srtcore-sr.md) |
 | CI LANES | [ci-lanes.md](docs/agents/ci-lanes.md) |
+| Public action refs | `scripts/check-action-refs.sh` (anonymous Git only) |
 | Build and release image boot checks | `scripts/verify-image-libsrt.sh`, `scripts/test-image-publish-contracts.sh` |
 | Alpine base digest and runtime package minimums | `Dockerfile`, [image notes](README.md#ceralive-fork) |
 | BUILD AND TEST (local) | [build-and-test-local.md](docs/agents/build-and-test-local.md) |

@@ -515,8 +515,8 @@ json CSLSManager::create_json_stats_for_publisher(CSLSRole *role, int clear)
     ret["rtt"] = stats.msRTT;
     ret["msRcvBuf"] = stats.msRcvBuf;
     ret["mbpsBandwidth"] = stats.mbpsBandwidth;
-    const int bitrate_kbps = role->get_bitrate();
-    ret["bitrate"] = bitrate_kbps;
+    ret["bitrate"] = role->get_bitrate();
+    ret["connectionId"] = role->get_connection_id();
     ret["mediaBytesReceived"] = role->get_media_bytes_received();
     ret["uptime"] = role->get_uptime();   // in seconds
     ret["latency"] = role->get_latency(); // in milliseconds
@@ -554,9 +554,9 @@ json CSLSManager::create_json_stats_for_publisher(CSLSRole *role, int clear)
     // up with the write head.
     int64_t max_backlog_bytes = role->get_max_reader_backlog(clear);
     ret["maxReaderBacklogBytes"] = max_backlog_bytes;
-    // Same figure expressed as playout time, so operators do not have to do the
-    // bitrate math. ms = bytes * 8 / kbps. Only meaningful once a bitrate is
-    // known; reported as 0 otherwise.
+    // A pause does not erase the peak. Estimate its playout duration using
+    // the last sampled rate, not the live rate that expires during silence.
+    const int bitrate_kbps = role->get_sampled_bitrate();
     ret["maxReaderBacklogMs"] =
         (max_backlog_bytes > 0 && bitrate_kbps > 0) ? (int64_t)(max_backlog_bytes * 8 / bitrate_kbps) : 0;
 

@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <map>
 #include <string>
 #include <vector>
@@ -45,6 +46,12 @@
 #include "SLSBitrateLimit.hpp"
 
 class AuthRejectCache;
+
+inline int64_t sls_steady_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 
 enum SLS_ROLE_STATE
 {
@@ -253,7 +260,15 @@ public:
         return m_push_urls;
     }
     int get_statistics(SRT_TRACEBSTATS *currentStats, int clear);
-    int get_bitrate();
+    int get_bitrate(int64_t now_ms = sls_steady_ms()) const;
+    uint64_t get_connection_id() const
+    {
+        return m_connection_id;
+    }
+    int get_sampled_bitrate() const
+    {
+        return m_kbitrate.load(std::memory_order_relaxed);
+    }
     uint64_t get_media_bytes_received() const
     {
         return m_media_bytes_received.load(std::memory_order_relaxed);
@@ -348,13 +363,20 @@ protected:
     // the HTTP thread while the owning worker may be closing the socket.
     std::mutex m_srt_stats_mutex;
     bool m_is_write; // listener: 0, publisher: 0, player: 1
+    // A new role owns each accepted publisher or outbound pull connection.
+    // This sequence spans manager reloads and is separate from player hooks.
+    inline static std::atomic<uint64_t> s_next_connection_id{1};
+    const uint64_t m_connection_id = s_next_connection_id.fetch_add(1, std::memory_order_relaxed);
     int64_t m_stat_start_time;
     int64_t m_invalid_begin_tm;     //
-    int64_t m_stat_bitrate_last_tm; //
-    int m_stat_bitrate_interval;    // ms
+    void sample_bitrate(int bytes, int64_t now_ms);
+    int64_t m_stat_bitrate_last_tm;
+    static constexpr int64_t m_stat_bitrate_interval = 1000;
     int64_t m_stat_bitrate_datacount;
     // Written by the owning worker, read by /stats on the HTTP thread.
     std::atomic<int> m_kbitrate{0}; // kb
+    // Steady clock for rate expiry only. Takeover and idle checks use wall time below.
+    std::atomic<int64_t> m_last_media_ms{-1};
     std::atomic<uint64_t> m_media_bytes_received{0};
     int m_idle_streams_timeout; // unit: s, -1: unlimited
     // Probation window (ms) before a publisher that has never delivered media

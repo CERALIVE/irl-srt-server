@@ -38,8 +38,10 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 
 `GET /stats` and `GET /stats?publisher=<key>` expose these fields under `publishers[<key>]`:
 
+- `connectionId` is a positive integer unique within the server process. It survives stats resets and changes on every new publisher connection, even if the stream key and uptime look identical. Use it with the top-level `bootEpoch` because IDs can repeat after a server restart. It is not a player `sessionId`.
 - `mediaBytesReceived` is a cumulative 64-bit unsigned JSON number. It starts at zero for each new publisher connection and counts MPEG-TS payload bytes from authorized, 188-byte-aligned reads, before bitrate enforcement. It excludes transport headers and does not count packets again just because SRT retransmitted them. `?reset` does not clear it.
-- `bitrate` is integer kbps. It starts at zero and returns to zero after one full sampling interval (1,000 ms) without a media read. This does not disconnect the publisher.
+- `bitrate` is integer kbps. It starts at zero and returns to zero after one full sampling interval (1,000 ms) without a media read. The same rule applies to publisher `kbitrate` sent to `stat_post_url`. Both use a monotonic clock, so a wall clock adjustment cannot prolong a sample. This does not disconnect the publisher.
+- `maxReaderBacklogMs` estimates peak reader lag using the last sampled rate even during silence. It stays zero if no usable rate is available.
 
 Compare fresh reads from the same connection. Establish a new baseline on reconnect or counter decrease. A flat counter means no new payload, not necessarily a closed socket. A rising counter cannot tell whether the picture is frozen.
 

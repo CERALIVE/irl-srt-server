@@ -8,6 +8,7 @@
 
 #include "SLSEpollThread.hpp"
 #include "SLSGroup.hpp"
+#include "SLSManager.hpp"
 #include "SLSRole.hpp"
 #include "SLSSrt.hpp"
 #include "common.hpp"
@@ -41,6 +42,14 @@ public:
     {
         m_kbitrate = kbps;
     }
+    void media_at(int64_t steady_ms)
+    {
+        m_last_media_ms.store(steady_ms, std::memory_order_relaxed);
+    }
+    void simulate_wall_clock_rollback()
+    {
+        m_last_recv_data_tm.store(sls_gettime_ms() + 60000, std::memory_order_relaxed);
+    }
 };
 
 // Yields until a relaxed pass counter reaches target.
@@ -51,6 +60,83 @@ void wait_for_passes(const std::atomic<long> &passes, long target)
 }
 
 } // namespace
+
+TEST_CASE("publisher rate expires at 1000 ms, not at 999 ms")
+{
+    BitrateRole role;
+    role.store_bitrate(800);
+    role.media_at(5000);
+    CHECK(role.get_bitrate(5999) == 800);
+    CHECK(role.get_bitrate(6000) == 0);
+    role.media_at(6001);
+    CHECK(role.get_bitrate(6001) == 800);
+}
+
+TEST_CASE("a concurrent stats reader expires samples while the worker advances media time")
+{
+    BitrateRole role;
+    role.store_bitrate(800);
+    role.media_at(5000);
+    std::atomic<long> passes{0};
+    std::atomic<bool> done{false};
+    bool correct = true;
+    std::thread reader(
+        [&]
+        {
+            while (!done.load(std::memory_order_relaxed))
+            {
+                // Both bounds hold for every timestamp the writer can publish.
+                if (role.get_bitrate(5999) != 800 || role.get_bitrate(6500) != 0)
+                    correct = false;
+                passes.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    wait_for_passes(passes, 100);
+    for (int64_t now = 5001; now <= 5500; ++now)
+        role.media_at(now);
+    wait_for_passes(passes, passes.load(std::memory_order_relaxed) + 100);
+    done.store(true, std::memory_order_relaxed);
+    reader.join();
+    CHECK(correct);
+}
+
+TEST_CASE("a backward wall clock step does not prolong the publisher rate")
+{
+    BitrateRole role;
+    role.store_bitrate(800);
+    role.media_at(sls_steady_ms() - 1000);
+    role.simulate_wall_clock_rollback();
+    CHECK(role.get_bitrate() == 0);
+}
+
+TEST_CASE("silent publisher posts zero but retains the playout duration of a reader backlog")
+{
+    CSLSMapData data;
+    char key[] = "publish/live/backlog";
+    REQUIRE(data.add(key) == 0);
+    SLSRecycleArrayID reader{};
+    reader.bFirst = true;
+    char packet[TS_UDP_LEN]{};
+    REQUIRE(data.get(key, packet, sizeof(packet), &reader) == 0);
+    REQUIRE(data.put(key, packet, sizeof(packet)) == TS_UDP_LEN);
+    REQUIRE(data.get(key, packet, sizeof(packet), &reader) == TS_UDP_LEN);
+
+    CSLSManager manager;
+    BitrateRole role;
+    stat_info_t info{};
+    role.set_stat_info_base(info);
+    role.set_map_data(key, &data);
+    role.store_bitrate(800);
+    role.media_at(sls_steady_ms());
+    CHECK(role.get_stat_info().kbitrate == 800);
+    role.media_at(sls_steady_ms() - 1000);
+    CHECK(role.get_stat_info().kbitrate == 0);
+    const auto stats = manager.create_json_stats_for_publisher(&role, 1);
+    CHECK(stats.at("bitrate") == 0);
+    CHECK(stats.at("maxReaderBacklogBytes") == TS_UDP_LEN);
+    CHECK(stats.at("maxReaderBacklogMs") == 13);
+    CHECK(manager.create_json_stats_for_publisher(&role, 0).at("maxReaderBacklogMs") == 0);
+}
 
 TEST_CASE("E10: a starting worker thread does not read the id its starter is still storing")
 {

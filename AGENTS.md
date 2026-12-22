@@ -56,7 +56,7 @@ ctest --test-dir build --output-on-failure
 | ANTI-PATTERNS (things the legacy fork did that this base does NOT) | [anti-patterns-things-the-legacy-fork-did-that-this-base-d.md](docs/agents/anti-patterns-things-the-legacy-fork-did-that-this-base-d.md) |
 | DOCS DISCIPLINE | [docs-discipline.md](docs/agents/docs-discipline.md) |
 | Relay pusher connection readiness and regression | [Local fix ledger](docs/notes/upstream-hardfork-sls-ledger.md#section-d--relay-pusher-connection-fix); `tests/test_pusher_connect.cpp` |
-| Publisher media progress and silent bitrate | `CONFIGURATION.md` (HTTP stats), ledger C7, `tests/test_dualstack_publisher.cpp` |
+| Publisher identity, media progress and rate expiry (HTTP and POST) | `CONFIGURATION.md` (HTTP stats), ledger C7, `tests/test_dualstack_publisher.cpp`, `tests/test_thread_races.cpp` |
 | Player kick, admission caps, log redaction and async logging | [Ledger Section E](docs/notes/upstream-hardfork-sls-ledger.md#section-e--fork-only-player-admission-and-logging); `CONFIGURATION.md`; `tests/e2e/player_admission.sh` |
 
 ## HARD RULES

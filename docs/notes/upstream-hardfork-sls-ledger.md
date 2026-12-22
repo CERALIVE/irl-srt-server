@@ -209,14 +209,16 @@ because none of them corresponds to a single legacy commit.
 | C4 | `9dd6cdb` | `port(sls): fix(core): document the destructor VirtualCall suppression` | `src/core/SLSRole.cpp` | fix(core) | port |
 | C5 | `acfb5e5` | `style(core): drop stray blank lines flagged by the clang-format gate` | `src/core/SLSRole.hpp`, `src/core/SLSRoleList.cpp` | style | style-only (whitespace) |
 | C6 | `3c88a1c` | `style(core): join the prune_locked lambda brace for clang-format 14` | `src/core/SLSPlayerRegistry.cpp` | style | style-only (whitespace) |
-| C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp` | fix(stats) | fork-only |
+| C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
 
 Row count: 7.
 
 - **C7.** The receive callback cannot update bitrate during silence. At readout,
   expire the sample after one interval and report cumulative media bytes even
   on reset. `tests/test_dualstack_publisher.cpp` checks a connected publisher
-  before media, during delivery, through silence and on resumption.
+  before media, during delivery, through silence, on resumption and across a
+  same-key reconnect. `tests/test_thread_races.cpp` covers monotonic expiry,
+  posted rates, backlog duration and concurrent reads.
 
 - **C1 `29a1299`.** The A5/A6 ports carried the first-data probation window but
   not the authorization carve-out CERALIVE `master` had alongside it, so a
@@ -307,8 +309,8 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/CMakeLists.txt` | E (new sources) |
 | `src/core/SLSEpollThread.cpp` | E10 |
 | `src/core/SLSGenerationSet.hpp` | E2 |
-| `src/core/SLSGroup.cpp` | E3, E4, E11 |
-| `src/core/SLSGroup.hpp` | E4, E11 |
+| `src/core/SLSGroup.cpp` | C7, E3, E4, E11 |
+| `src/core/SLSGroup.hpp` | C7, E4, E11 |
 | `src/core/SLSListener.hpp` | A5, E3, E12 |
 | `src/core/SLSListenerAuth.cpp` | E3, E6 |
 | `src/core/SLSListenerConfig.cpp` | E3, E12 |
@@ -338,7 +340,7 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/conf.cpp` | E8 |
 | `src/core/conf.hpp` | E8 |
 | `src/core/sls_idle.hpp` | C1 |
-| `src/srt-live-server.cpp` | E1, E2, E6, E7, E11 |
+| `src/srt-live-server.cpp` | C7, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on
 `main`, add it to Section A's `Port @ main` column (if it re-implements a legacy

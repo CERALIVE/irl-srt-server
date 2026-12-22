@@ -18,6 +18,7 @@
       "bitrate": "<number>",
       "bytesRcvDrop": "<number>",
       "bytesRcvLoss": "<number>",
+      "connectionId": "<number>",
       "ingestDiscontinuities": "<number>",
       "latency": "<number>",
       "maxReaderBacklogBytes": "<number>",

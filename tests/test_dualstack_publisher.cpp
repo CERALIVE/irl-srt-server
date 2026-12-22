@@ -7,7 +7,9 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
+#include "SLSGroup.hpp"
 #include "SLSListener.hpp"
 #include "SLSLog.hpp"
 #include "SLSManager.hpp"
@@ -189,8 +191,30 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     CHECK(live.at("mbpsRecvRate") > 0);
     CHECK(live.value("mediaBytesReceived", 0) == TS_UDP_LEN);
 
+    // Collect one live worker snapshot, then leave that cache untouched.
+    // The POST path must still expire its rate when the publisher goes quiet.
+    publisher->set_idle_streams_timeout(10); // The ACL fixture otherwise reaps on the first worker pass.
+    CSLSGroup worker;
+    REQUIRE(worker.init_epoll() == 0);
+    worker.set_role_list(&path.roles);
+    worker.set_stat_post_interval(0);
+    REQUIRE(path.roles.push(publisher) == 0);
+    std::vector<stat_info_t> posted;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (posted.empty() && std::chrono::steady_clock::now() < deadline)
+    {
+        worker.handler();
+        worker.get_stat_info(posted);
+    }
+    REQUIRE(posted.size() == 1);
+    REQUIRE(posted.front().kbitrate > 0);
+
     std::this_thread::sleep_for(std::chrono::milliseconds(1050));
     REQUIRE(srt_getsockstate(path.client) == SRTS_CONNECTED);
+    posted.clear();
+    worker.get_stat_info(posted);
+    REQUIRE(posted.size() == 1);
+    CHECK(posted.front().kbitrate == 0);
     const auto silent = stats(0);
     CHECK(silent.at("mbpsRecvRate") == 0);
     CHECK(silent.at("bitrate") == 0);
@@ -202,6 +226,37 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     const auto resumed = stats(0);
     CHECK(resumed.at("bitrate") > 0);
     CHECK(resumed.value("mediaBytesReceived", 0) == TS_UDP_LEN + sizeof(payload));
+    posted.clear();
+    worker.get_stat_info(posted);
+    REQUIRE(posted.size() == 1);
+    CHECK(posted.front().kbitrate > 0);
+    publisher->uninit();
+    worker.uninit_epoll();
+}
+
+TEST_CASE("same-key publisher reconnect changes connectionId even before either sender delivers media")
+{
+    PublisherPath path;
+    path.open(" allow publish all;", true);
+    path.publish(AF_INET, true);
+    CSLSManager manager;
+    auto first = path.roles.pop();
+    REQUIRE(first != nullptr);
+    const auto id = manager.create_json_stats_for_publisher(first.get(), 0).at("connectionId").get<uint64_t>();
+    REQUIRE(id > 0);
+    CHECK(manager.create_json_stats_for_publisher(first.get(), 1).at("connectionId") == id);
+    first->uninit();
+    REQUIRE(srt_close(path.client) == 0);
+    path.client = SRT_INVALID_SOCK;
+
+    const int events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
+    REQUIRE(srt_epoll_add_usock(path.poll, path.listener->get_fd(), &events) == 0);
+    path.publish(AF_INET, true);
+    auto second = path.roles.pop();
+    REQUIRE(second != nullptr);
+    const auto fresh = manager.create_json_stats_for_publisher(second.get(), 0);
+    CHECK(fresh.at("connectionId") != id);
+    CHECK(fresh.at("mediaBytesReceived") == 0);
 }
 
 TEST_CASE("publisher ACL runtime covers native IPv6 wildcard and mapped IPv4 paths")

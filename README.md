@@ -10,8 +10,9 @@ This repository is the IRL focused fork of SLS. It adds SRTLA (bonded cellular) 
 ## CERALIVE fork
 
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
-The counter survives `?reset`. After 1,000 ms without media, `bitrate` reads
-zero even if the SRT connection stays open. See [HTTP stats](CONFIGURATION.md#http-stats-and-control-api).
+The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect
+reconnects. After 1,000 ms without media, both `bitrate` and the posted
+`kbitrate` read zero even if the socket stays open. See [HTTP stats](CONFIGURATION.md#http-stats-and-control-api).
 
 This is CERALIVE's hard fork of [`irlserver/irl-srt-server`](https://github.com/irlserver/irl-srt-server). The server source follows upstream with tested fixes recorded in `docs/notes/upstream-hardfork-sls-ledger.md`. CERALIVE also owns the libsrt pin, CI/CD layer, and production image release. `AGENTS.md` has the full contract; the short version:
 

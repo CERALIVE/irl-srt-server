@@ -108,11 +108,16 @@ private:
 
     int64_t m_stat_post_last_tm_ms;
     int m_stat_post_interval;
-    // Wall-clock (ms) of the last idle_check() run. idle_check does
+    // Steady clock (ms) of the last idle_check() run. idle_check does
     // per-role libsrt syscalls (srt_getsockstate) plus role-list pops;
     // running it every worker iteration hammers libsrt's global control
     // lock at spin frequency. Gate it to POLLING_TIME cadence instead.
     int64_t m_last_idle_check_ms;
     CSLSMutex m_mutex_stat;
-    std::vector<stat_info_t> m_stat_info;
+    struct StatEntry
+    {
+        stat_info_t info;
+        std::weak_ptr<CSLSRole> role;
+    };
+    std::vector<StatEntry> m_stat_info;
 };

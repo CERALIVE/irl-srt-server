@@ -58,9 +58,8 @@ CSLSRole::CSLSRole()
     m_srt = NULL;
     m_is_write = true; // listener: 0, publisher: 0, player: 1
     m_stat_start_time = sls_gettime_ms();
-    m_invalid_begin_tm = sls_gettime_ms();       //
-    m_stat_bitrate_last_tm = m_invalid_begin_tm; //
-    m_stat_bitrate_interval = 1000;              // ms
+    m_invalid_begin_tm = sls_gettime_ms();
+    m_stat_bitrate_last_tm = sls_steady_ms();
     m_stat_bitrate_datacount = 0;
     m_kbitrate = 0;              // kb
     m_idle_streams_timeout = 10; // unit: s, -1: unlimited
@@ -561,17 +560,9 @@ int CSLSRole::handler_read_data(int64_t *last_read_time)
         // For BITRATE_VIOLATION and BITRATE_OK, we continue processing the data
     }
 
-    m_stat_bitrate_datacount += n;
-    int64_t d = m_invalid_begin_tm - m_stat_bitrate_last_tm;
-    // d>0 guards the divide: m_stat_bitrate_interval can be <=0 (misconfig or an
-    // unset default), and a non-monotonic clock can make d zero/negative, either
-    // of which would be a divide-by-zero / UB here.
-    if (d > 0 && d >= m_stat_bitrate_interval)
-    {
-        m_kbitrate = (int)(m_stat_bitrate_datacount * 8 / d);
-        m_stat_bitrate_datacount = 0;
-        m_stat_bitrate_last_tm = m_invalid_begin_tm;
-    }
+    const int64_t media_ms = sls_steady_ms();
+    sample_bitrate(n, media_ms);
+    m_last_media_ms.store(media_ms, std::memory_order_release);
 
     if (n != TS_UDP_LEN)
     {
@@ -628,12 +619,24 @@ int CSLSRole::get_statistics(SRT_TRACEBSTATS *currentStats, int clear)
     return SLS_ERROR;
 }
 
-int CSLSRole::get_bitrate()
+void CSLSRole::sample_bitrate(int bytes, int64_t now_ms)
+{
+    m_stat_bitrate_datacount += bytes;
+    const int64_t elapsed = now_ms - m_stat_bitrate_last_tm;
+    if (elapsed >= m_stat_bitrate_interval)
+    {
+        m_kbitrate = static_cast<int>(m_stat_bitrate_datacount * 8 / elapsed);
+        m_stat_bitrate_datacount = 0;
+        m_stat_bitrate_last_tm = now_ms;
+    }
+}
+
+int CSLSRole::get_bitrate(int64_t now_ms) const
 {
     // No read callback runs during silence. Expire the sample at readout
     // without changing the worker's sampling window or the egress rate.
-    const int64_t last = m_last_recv_data_tm.load(std::memory_order_relaxed);
-    if (last != 0 && sls_gettime_ms() - last >= m_stat_bitrate_interval)
+    const int64_t last = m_last_media_ms.load(std::memory_order_acquire);
+    if (last >= 0 && now_ms - last >= m_stat_bitrate_interval)
         return 0;
     return m_kbitrate;
 }
@@ -707,18 +710,8 @@ int CSLSRole::handler_write_data()
             m_data_pos = 0;
             m_data_len = got;
 
-            m_stat_bitrate_datacount += got;
-            // update invalid begin time
             m_invalid_begin_tm = sls_gettime_ms();
-            int d = m_invalid_begin_tm - m_stat_bitrate_last_tm;
-            // d>0 guards the divide (see handler_read_data): a non-positive
-            // interval or a non-monotonic clock would otherwise divide by zero.
-            if (d > 0 && d >= m_stat_bitrate_interval)
-            {
-                m_kbitrate = (int)(m_stat_bitrate_datacount * 8 / d);
-                m_stat_bitrate_datacount = 0;
-                m_stat_bitrate_last_tm = m_invalid_begin_tm;
-            }
+            sample_bitrate(got, sls_steady_ms());
         }
 
         int len = m_data_len - m_data_pos;
@@ -870,7 +863,7 @@ void CSLSRole::set_stat_info_base(stat_info_t &v)
 
 stat_info_t CSLSRole::get_stat_info()
 {
-    m_stat_info_base.kbitrate = m_kbitrate;
+    m_stat_info_base.kbitrate = get_bitrate();
     return m_stat_info_base;
 }
 

@@ -410,7 +410,7 @@ int main(int argc, char *argv[])
     {
         stat_post_url = conf_srt->stat_post_url;
         stat_post_interval = conf_srt->stat_post_interval;
-        last_stat_post_time = sls_gettime_ms();
+        last_stat_post_time = sls_steady_ms();
     }
 
     if (strlen(conf_srt->cors_header) > 0)
@@ -649,7 +649,7 @@ int main(int argc, char *argv[])
 
     while (!b_exit)
     {
-        int64_t cur_tm_ms = sls_gettime_ms();
+        const int64_t cur_tm_ms = sls_steady_ms();
         ret = 0;
         if (sls_manager->is_single_thread())
         {
@@ -765,7 +765,7 @@ int main(int argc, char *argv[])
             {
                 stat_post_url = conf_srt->stat_post_url;
                 stat_post_interval = conf_srt->stat_post_interval;
-                last_stat_post_time = sls_gettime_ms();
+                last_stat_post_time = sls_steady_ms();
                 stat_future = nullptr;
             }
 

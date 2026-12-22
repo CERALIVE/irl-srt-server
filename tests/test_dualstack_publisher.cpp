@@ -1,9 +1,11 @@
 #include "doctest.h"
 
 #include <arpa/inet.h>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unistd.h>
 
 #include "SLSListener.hpp"
@@ -157,6 +159,50 @@ struct PublisherPath
     }
 };
 } // namespace
+
+TEST_CASE("bonded publisher stats distinguish connected silence from media progress across resets")
+{
+    PublisherPath path;
+    path.open(" allow publish all;", true);
+    path.publish(AF_INET, true);
+    auto publisher = path.roles.pop();
+    REQUIRE(publisher != nullptr);
+    CSLSManager manager;
+    const auto stats = [&](int clear) { return manager.create_json_stats_for_publisher(publisher.get(), clear); };
+    CHECK(stats(0).value("mediaBytesReceived", -1) == 0);
+
+    const int events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
+    REQUIRE(srt_epoll_add_usock(path.poll, publisher->get_fd(), &events) == 0);
+    const auto receive = [&](int expected)
+    {
+        SRT_EPOLL_EVENT event{};
+        REQUIRE(srt_epoll_uwait(path.poll, &event, 1, 5000) == 1);
+        REQUIRE((static_cast<unsigned>(event.events) & static_cast<unsigned>(SRT_EPOLL_IN)) != 0);
+        REQUIRE(publisher->handler() == expected);
+    };
+
+    // Read the fixture's first message after a complete bitrate interval.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+    receive(TS_UDP_LEN);
+    const auto live = stats(1);
+    REQUIRE(live.at("bitrate") > 0);
+    CHECK(live.at("mbpsRecvRate") > 0);
+    CHECK(live.value("mediaBytesReceived", 0) == TS_UDP_LEN);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+    REQUIRE(srt_getsockstate(path.client) == SRTS_CONNECTED);
+    const auto silent = stats(0);
+    CHECK(silent.at("mbpsRecvRate") == 0);
+    CHECK(silent.at("bitrate") == 0);
+    CHECK(silent.value("mediaBytesReceived", 0) == TS_UDP_LEN);
+
+    char payload[TS_PACK_LEN * 6]{};
+    REQUIRE(srt_sendmsg(path.client, payload, sizeof(payload), -1, 1) == sizeof(payload));
+    receive(sizeof(payload));
+    const auto resumed = stats(0);
+    CHECK(resumed.at("bitrate") > 0);
+    CHECK(resumed.value("mediaBytesReceived", 0) == TS_UDP_LEN + sizeof(payload));
+}
 
 TEST_CASE("publisher ACL runtime covers native IPv6 wildcard and mapped IPv4 paths")
 {

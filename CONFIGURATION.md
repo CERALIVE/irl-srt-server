@@ -34,6 +34,17 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 | `stat_post_url` | url | (unset) | If set, SLS POSTs the stats JSON to this URL on the interval below. |
 | `stat_post_interval` | int (seconds) | `1` | Interval between auto posted stats payloads. |
 
+#### Publisher activity
+
+`GET /stats` and `GET /stats?publisher=<key>` expose these fields under `publishers[<key>]`:
+
+- `mediaBytesReceived` is a cumulative 64-bit unsigned JSON number. It starts at zero for each new publisher connection and counts MPEG-TS payload bytes from authorized, 188-byte-aligned reads, before bitrate enforcement. It excludes transport headers and does not count packets again just because SRT retransmitted them. `?reset` does not clear it.
+- `bitrate` is integer kbps. It starts at zero and returns to zero after one full sampling interval (1,000 ms) without a media read. This does not disconnect the publisher.
+
+Compare fresh reads from the same connection. Establish a new baseline on reconnect or counter decrease. A flat counter means no new payload, not necessarily a closed socket. A rising counter cannot tell whether the picture is frozen.
+
+`mbpsRecvRate` measures transport traffic including headers and retransmissions since the last reset or connection start. An authorized `?reset` returns the sample and clears shared interval statistics, including loss, drops, viewer backpressure and backlog. Use plain `/stats` for media progress without affecting other readers.
+
 #### Control endpoints
 
 - `GET /stats` lists each player of a publisher with a `sessionId`: a positive integer, unique for the life of the process (it survives `SIGHUP` reloads and two sessions sharing one peer `ip:port` get different ids). Session ids start again at 1 when the process restarts, so every successful response also carries a top level `bootEpoch`: 16 lowercase hex characters drawn from the CSPRNG at startup, unchanged by reloads and different on every start. A player is identified by `bootEpoch`, its stream and its `sessionId` together. The players of every live configuration generation are listed: readers that keep playing in a manager retired by a reload stay under their stream, with their session ids, until they leave. An authorized response also carries a top level `logging` object, so the log pipeline can be monitored even when log lines are dropped: `droppedMessages` and `securityDroppedMessages` (lines lost to queue overrun), `suppressedRefusals` (refusal lines over the shared budget), `sinkStalled` (a log write has been blocked for at least 1 s right now), `sinkStallEvents`, and `securityEvents` with exact `authRefusals`, `admissionRefusals`, `kicks` and `adminDisconnects` counts.

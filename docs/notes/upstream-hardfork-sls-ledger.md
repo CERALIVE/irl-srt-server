@@ -198,7 +198,7 @@ five Section-A ports (`b294de0`, `80f5ff4`, `fcf0df4`, `6fb21f7`, `7bfdbe8`).
 Four are `port(sls):` follow-ups that restore a CERALIVE-`master` detail the
 first port dropped, or answer a clang-tidy/clang-analyzer finding the port
 brought into the diff gate's scope; two are whitespace-only `style(core):`
-commits for the changed-lines clang-format gate. None of them has a legacy row
+commits for the changed-lines clang-format gate. C7 fixes publisher stats. None of them has a legacy row
 because none of them corresponds to a single legacy commit.
 
 | # | `main` SHA | Subject | Files | Category | Disposition |
@@ -209,8 +209,14 @@ because none of them corresponds to a single legacy commit.
 | C4 | `9dd6cdb` | `port(sls): fix(core): document the destructor VirtualCall suppression` | `src/core/SLSRole.cpp` | fix(core) | port |
 | C5 | `acfb5e5` | `style(core): drop stray blank lines flagged by the clang-format gate` | `src/core/SLSRole.hpp`, `src/core/SLSRoleList.cpp` | style | style-only (whitespace) |
 | C6 | `3c88a1c` | `style(core): join the prune_locked lambda brace for clang-format 14` | `src/core/SLSPlayerRegistry.cpp` | style | style-only (whitespace) |
+| C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp` | fix(stats) | fork-only |
 
-Row count: 6.
+Row count: 7.
+
+- **C7.** The receive callback cannot update bitrate during silence. At readout,
+  expire the sample after one interval and report cumulative media bytes even
+  on reset. `tests/test_dualstack_publisher.cpp` checks a connected publisher
+  before media, during delivery, through silence and on resumption.
 
 - **C1 `29a1299`.** The A5/A6 ports carried the first-data probation window but
   not the authorization carve-out CERALIVE `master` had alongside it, so a
@@ -313,7 +319,7 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
-| `src/core/SLSManager.cpp` | E1, E2, E3, E4, E5, E6, E9 |
+| `src/core/SLSManager.cpp` | C7, E1, E2, E3, E4, E5, E6, E9 |
 | `src/core/SLSManager.hpp` | E1, E2, E4, E9 |
 | `src/core/SLSPlayer.cpp` | E3, E4 |
 | `src/core/SLSPlayer.hpp` | E3, E4 |
@@ -322,8 +328,8 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/SLSPublisher.cpp` | A1, A3 |
 | `src/core/SLSPublisher.hpp` | A1 |
 | `src/core/SLSPusher.cpp` | D1 |
-| `src/core/SLSRole.cpp` | A3, C1, C4, E1, E3, E6, E11 |
-| `src/core/SLSRole.hpp` | A3, C5, E1, E3, E4, E11 |
+| `src/core/SLSRole.cpp` | A3, C1, C4, C7, E1, E3, E6, E11 |
+| `src/core/SLSRole.hpp` | A3, C5, C7, E1, E3, E4, E11 |
 | `src/core/SLSRoleList.cpp` | C5, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | E6 |

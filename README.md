@@ -9,6 +9,10 @@ This repository is the IRL focused fork of SLS. It adds SRTLA (bonded cellular) 
 
 ## CERALIVE fork
 
+**Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
+The counter survives `?reset`. After 1,000 ms without media, `bitrate` reads
+zero even if the SRT connection stays open. See [HTTP stats](CONFIGURATION.md#http-stats-and-control-api).
+
 This is CERALIVE's hard fork of [`irlserver/irl-srt-server`](https://github.com/irlserver/irl-srt-server). The server source follows upstream with tested fixes recorded in `docs/notes/upstream-hardfork-sls-ledger.md`. CERALIVE also owns the libsrt pin, CI/CD layer, and production image release. `AGENTS.md` has the full contract; the short version:
 
 **libsrt.** Upstream builds against `irlserver/srt` (branch `belabox`, SRT 1.5.5 era). This fork builds against [`CERALIVE/srt`](https://github.com/CERALIVE/srt): Haivision SRT **1.5.7** plus three CERALIVE socket options. The pin is the release tag `srt-v1.5.7+ceralive.2` (Debian package `libsrt1.5-ceralive 1.5.7+ceralive.2`), resolved to commit `d487b13365205b6cd5da9d9b50868c323e255b7c`. `scripts/check-srt-pin.sh` asserts the `Dockerfile` and every CI job pin the same commit.

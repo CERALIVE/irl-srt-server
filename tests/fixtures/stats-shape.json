@@ -24,6 +24,7 @@
       "maxReaderBacklogMs": "<number>",
       "mbpsBandwidth": "<number>",
       "mbpsRecvRate": "<number>",
+      "mediaBytesReceived": "<number>",
       "msRcvBuf": "<number>",
       "pktRcvDrop": "<number>",
       "pktRcvLoss": "<number>",

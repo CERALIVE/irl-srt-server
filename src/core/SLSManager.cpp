@@ -515,7 +515,9 @@ json CSLSManager::create_json_stats_for_publisher(CSLSRole *role, int clear)
     ret["rtt"] = stats.msRTT;
     ret["msRcvBuf"] = stats.msRcvBuf;
     ret["mbpsBandwidth"] = stats.mbpsBandwidth;
-    ret["bitrate"] = role->get_bitrate(); // in kbps
+    const int bitrate_kbps = role->get_bitrate();
+    ret["bitrate"] = bitrate_kbps;
+    ret["mediaBytesReceived"] = role->get_media_bytes_received();
     ret["uptime"] = role->get_uptime();   // in seconds
     ret["latency"] = role->get_latency(); // in milliseconds
     // Publisher ring-buffer overruns (writer lapped a slow subscriber).
@@ -555,7 +557,6 @@ json CSLSManager::create_json_stats_for_publisher(CSLSRole *role, int clear)
     // Same figure expressed as playout time, so operators do not have to do the
     // bitrate math. ms = bytes * 8 / kbps. Only meaningful once a bitrate is
     // known; reported as 0 otherwise.
-    int bitrate_kbps = role->get_bitrate();
     ret["maxReaderBacklogMs"] =
         (max_backlog_bytes > 0 && bitrate_kbps > 0) ? (int64_t)(max_backlog_bytes * 8 / bitrate_kbps) : 0;
 

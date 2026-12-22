@@ -254,6 +254,10 @@ public:
     }
     int get_statistics(SRT_TRACEBSTATS *currentStats, int clear);
     int get_bitrate();
+    uint64_t get_media_bytes_received() const
+    {
+        return m_media_bytes_received.load(std::memory_order_relaxed);
+    }
     int get_uptime();
     int get_latency()
     {
@@ -351,6 +355,7 @@ protected:
     int64_t m_stat_bitrate_datacount;
     // Written by the owning worker, read by /stats on the HTTP thread.
     std::atomic<int> m_kbitrate{0}; // kb
+    std::atomic<uint64_t> m_media_bytes_received{0};
     int m_idle_streams_timeout; // unit: s, -1: unlimited
     // Probation window (ms) before a publisher that has never delivered media
     // is reaped. 0 = disabled. Only set on accept-path publishers.

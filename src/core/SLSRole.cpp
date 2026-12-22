@@ -544,6 +544,7 @@ int CSLSRole::handler_read_data(int64_t *last_read_time)
     // separates a real, delivering publisher from a player parked on the
     // ingest port, and it ends first-data probation in check_idle_streams_duration.
     m_last_recv_data_tm.store(m_invalid_begin_tm, std::memory_order_relaxed);
+    m_media_bytes_received.fetch_add(n, std::memory_order_relaxed);
 
     // Check bitrate limiting if enabled
     if (m_bitrate_limiter)
@@ -629,6 +630,11 @@ int CSLSRole::get_statistics(SRT_TRACEBSTATS *currentStats, int clear)
 
 int CSLSRole::get_bitrate()
 {
+    // No read callback runs during silence. Expire the sample at readout
+    // without changing the worker's sampling window or the egress rate.
+    const int64_t last = m_last_recv_data_tm.load(std::memory_order_relaxed);
+    if (last != 0 && sls_gettime_ms() - last >= m_stat_bitrate_interval)
+        return 0;
     return m_kbitrate;
 }
 

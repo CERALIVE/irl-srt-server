@@ -253,6 +253,12 @@ released: tag `v3.1.1`, image `ghcr.io/ceralive/irl-srt-server:3.1.1`, digest
 `sha256:97c6857fd7bc897f5203f5077f6df7c266aef5659453ef15304be1503920c243`.
 Upstream offers are not pursued, by the owner's decision on 2026-10-28.
 
+### D2: stats POST interval
+
+`src/srt-live-server.cpp` converts the configured seconds to milliseconds
+before comparing elapsed time. `tests/e2e/stat_post_interval.sh` measures
+actual POST spacing at startup and after reload in the Debug CI job.
+
 ## Section E — fork-only player admission and logging
 
 Owner-approved deviation (2026-11-06), on the condition that each change is a
@@ -333,6 +339,8 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/conf.hpp` | E8 |
 | `src/core/sls_idle.hpp` | C1 |
 | `src/srt-live-server.cpp` | E1, E2, E6, E7, E11 |
+
+The server entry point `src/srt-live-server.cpp` also carries D2 (stats POST interval).
 
 Neither side lists a file the other does not. When a new `src/` commit lands on
 `main`, add it to Section A's `Port @ main` column (if it re-implements a legacy

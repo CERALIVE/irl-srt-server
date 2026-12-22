@@ -678,7 +678,7 @@ int main(int argc, char *argv[])
                     spdlog::warn("Stats POST failed: {}", response.error);
             }
 
-            if (!stat_future && (cur_tm_ms - last_stat_post_time >= stat_post_interval))
+            if (!stat_future && cur_tm_ms - last_stat_post_time >= static_cast<int64_t>(stat_post_interval) * 1000)
             {
                 std::string stats_json = sls_manager->get_stat_info();
                 auto future = AsyncHttpClient::instance().post_async(stat_post_url, stats_json, "application/json", 10);

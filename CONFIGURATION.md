@@ -32,7 +32,7 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 | `cors_header` | string | `*` | Value sent in `Access-Control-Allow-Origin`. Restrict to a specific domain for production. |
 | `api_keys` | string list | (unset) | Comma separated API keys. Clients pass one in `Authorization: <key>` to use the control endpoints without the `?publisher=` query. Compared in constant time. |
 | `stat_post_url` | url | (unset) | If set, SLS POSTs the stats JSON to this URL on the interval below. |
-| `stat_post_interval` | int (seconds) | `1` | Interval between auto posted stats payloads. |
+| `stat_post_interval` | int (seconds) | `1` | Seconds between stats POSTs (1 to 60). Startup and reload start a new interval. A request still in flight delays the next POST. |
 
 #### Control endpoints
 

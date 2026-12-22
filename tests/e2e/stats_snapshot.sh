@@ -59,12 +59,21 @@ SERVER_LOG="$WORKDIR/server.log"
 SERVER_PID=""; PUB_PID=""; PLAY_PID=""
 
 cleanup() {
-    [ -n "$PLAY_PID" ] && kill "$PLAY_PID" 2>/dev/null || true
-    [ -n "$PUB_PID" ] && kill "$PUB_PID" 2>/dev/null || true
-    [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+    local status=$? pid
+    for pid in "$PLAY_PID" "$PUB_PID"; do
+        if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+    done
+    if [ -n "$SERVER_PID" ]; then
+        # SIGTERM starts shutdown. The next test needs the listener ports back.
+        kill "$SERVER_PID" 2>/dev/null || true
+        wait "$SERVER_PID" || status=$?
+    fi
     rm -rf "$WORKDIR"
+    exit "$status"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() { echo "STATS-SNAPSHOT FAIL: $1" >&2; exit 1; }
 

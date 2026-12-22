@@ -1,7 +1,8 @@
-"""Webhook stand-in for the e2e scripts: on_event_url and player_key_auth_url.
+"""Webhook stand-in for on_event_url, player_key_auth_url and stat_post_url.
 
 Every request is appended to stdout as one JSON object per line, with the
 parsed query, so a script can wait for an exact hook and read its session_id.
+POST /stats-held waits for the same release signal as a held player verdict.
 
 Player on_connect verdicts are chosen by the caller's remote_port, which the
 test client controls with --bind-port:
@@ -74,10 +75,18 @@ def main() -> None:
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
             entry = {"t": time.monotonic(), "method": method, "path": url.path, "status": status, "held": held,
                      **query}
+            if method == "POST" and url.path.startswith("/stats-"):
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                entry["roles"] = [item["role"] for item in payload["stats"]]
             sys.stdout.write(json.dumps(entry) + "\n")
             sys.stdout.flush()
 
         def do_GET(self) -> None:
+            if self.path == "/held":
+                with hold_cond:
+                    held = hold_state["held"]
+                self.reply(200, {"held": held})
+                return
             query = parse_qs(urlparse(self.path).query)
             key = query.get("player_key", [""])[0]
             if key in player_keys:
@@ -113,7 +122,7 @@ def main() -> None:
             body: dict = {"status": "ok"}
             status = 200
             slow = False
-            hold = False
+            hold = self.path == "/stats-held"
             srt_url = query.get("srt_url", [""])[0]
             if event == "on_connect" and any(s in srt_url for s in args.deny_substring):
                 status = 403

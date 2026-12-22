@@ -186,7 +186,8 @@ int sls_gethostbyname(const char *hostname, char *ip)
 
 int sls_derive_rcv_buf_mb()
 {
-    const sls_conf_srt_t *root = (const sls_conf_srt_t *)sls_conf_get_root_conf();
+    const auto generation = sls_conf_get_root_shared();
+    const auto *root = static_cast<const sls_conf_srt_t *>(generation.get());
     // Explicit override always wins.
     if (root && root->rcv_buf_mb > 0)
         return root->rcv_buf_mb;

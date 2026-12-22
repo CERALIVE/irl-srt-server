@@ -263,9 +263,16 @@ Upstream offers are not pursued, by the owner's decision on 2026-10-28.
 
 ### D2: stats POST interval
 
-`src/srt-live-server.cpp` converts the configured seconds to milliseconds
-before comparing elapsed time. `tests/e2e/stat_post_interval.sh` measures
-actual POST spacing at startup and after reload in the Debug CI job.
+`src/srt-live-server.cpp` compares elapsed milliseconds with the configured
+seconds converted to milliseconds. Both settings are required. An old POST
+remains in flight across reloads. `SLSGroup.cpp` includes newly adopted roles
+before the first periodic refresh. `conf.cpp` and `conf.hpp` stage the new
+tree before listener retirement. `common.cpp` and `SLSPushUrlValidator.cpp`
+hold their configuration reference during concurrent reads.
+
+`tests/e2e/stat_post_interval.sh` checks actual spacing, first payloads,
+disabled and held requests, and live media through invalid reloads. The
+preceding snapshot test waits for server exit before reusing its ports.
 
 ## Section E — fork-only player admission and logging
 
@@ -304,9 +311,9 @@ Section E merged in PR #28 at `b6b1ad87f8d7354cb60e06d22fc7d43240f558a2`. The
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists thirty-seven files with Section E applied. The union of the `Port @ main`
+lists thirty-eight files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same thirty-seven:
+C, D and E, restricted to `src/`, is the same thirty-eight:
 
 | File | Recorded by |
 |------|-------------|
@@ -315,7 +322,7 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/CMakeLists.txt` | E (new sources) |
 | `src/core/SLSEpollThread.cpp` | E10 |
 | `src/core/SLSGenerationSet.hpp` | E2 |
-| `src/core/SLSGroup.cpp` | C7, E3, E4, E11 |
+| `src/core/SLSGroup.cpp` | C7, D2, E3, E4, E11 |
 | `src/core/SLSGroup.hpp` | C7, E4, E11 |
 | `src/core/SLSListener.hpp` | A5, E3, E12 |
 | `src/core/SLSListenerAuth.cpp` | E3, E6 |
@@ -335,6 +342,7 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/SLSPlayerRegistry.hpp` | E1, E3 |
 | `src/core/SLSPublisher.cpp` | A1, A3 |
 | `src/core/SLSPublisher.hpp` | A1 |
+| `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
 | `src/core/SLSRole.cpp` | A3, C1, C4, C7, E1, E3, E6, E11 |
 | `src/core/SLSRole.hpp` | A3, C5, C7, E1, E3, E4, E11 |
@@ -342,13 +350,11 @@ C, D and E, restricted to `src/`, is the same thirty-seven:
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | E6 |
 | `src/core/TSFileTimeReader.cpp` | A7 |
-| `src/core/common.cpp` | E11 |
-| `src/core/conf.cpp` | E8 |
-| `src/core/conf.hpp` | E8 |
+| `src/core/common.cpp` | D2, E11 |
+| `src/core/conf.cpp` | D2, E8 |
+| `src/core/conf.hpp` | D2, E8 |
 | `src/core/sls_idle.hpp` | C1 |
-| `src/srt-live-server.cpp` | C7, E1, E2, E6, E7, E11 |
-
-The server entry point `src/srt-live-server.cpp` also carries D2 (stats POST interval).
+| `src/srt-live-server.cpp` | C7, D2, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on
 `main`, add it to Section A's `Port @ main` column (if it re-implements a legacy

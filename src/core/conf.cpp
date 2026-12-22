@@ -39,14 +39,11 @@
 #include "SLSLog.hpp"
 #include "util.hpp"
 
-sls_conf_base_t sls_first_conf = {"", NULL, NULL};
 sls_runtime_conf_t *sls_runtime_conf_t::first = NULL;
 
-// Reference-counted owner of the current configuration generation (tree rooted
-// at sls_first_conf.child). Each CSLSManager copies this handle for its whole
-// lifetime, so a generation outlives any manager whose roles/relays still hold
-// raw sls_conf_* pointers into it — the SIGHUP-reload use-after-free fix.
-// Main-thread only (process init / reload / shutdown).
+// Reference-counted owner of the current configuration generation.
+// The main thread publishes. Managers and concurrent readers pin their
+// generation while using its configuration, including across SIGHUP.
 static std::shared_ptr<sls_conf_base_t> g_current_conf;
 
 void sls_conf_release(sls_conf_base_t *c);
@@ -628,7 +625,7 @@ int sls_conf_parse_block(ifstream &ifs, int &line, sls_conf_base_t *b, bool &chi
     return ret;
 }
 
-int sls_conf_open(const char *conf_file)
+int sls_conf_read(const char *conf_file, std::shared_ptr<sls_conf_base_t> &generation)
 {
     ifstream ifs(conf_file);
     int ret = 0;
@@ -638,14 +635,16 @@ int sls_conf_open(const char *conf_file)
 
     sls_runtime_conf_t *p_runtime = NULL;
 
-    spdlog::info("sls_conf_open, parsing conf file='{}'.", conf_file);
+    spdlog::info("sls_conf_read, parsing conf file='{}'.", conf_file);
     if (!ifs.is_open())
     {
         spdlog::critical("open conf file='{}' failed, please check if the file exist.", conf_file);
         return SLS_ERROR;
     }
 
-    ret = sls_conf_parse_block(ifs, line, &sls_first_conf, child, p_runtime, brackets_layers);
+    // Never attach a partially parsed tree to the current generation.
+    sls_conf_base_t candidate{};
+    ret = sls_conf_parse_block(ifs, line, &candidate, child, p_runtime, brackets_layers);
     if (ret != SLS_OK)
     {
         if (0 == brackets_layers)
@@ -656,21 +655,31 @@ int sls_conf_open(const char *conf_file)
         {
             spdlog::critical("parse conf file='{}' failed, please check count of '{{' and '}}'.", conf_file);
         }
-        // Free the partial tree this failed parse just built. The previous
-        // generation (if any) is untouched: it is still owned by g_current_conf
-        // and by any CSLSManager holding it.
-        sls_conf_base_t *partial = sls_first_conf.child;
-        sls_first_conf.child = NULL;
-        sls_conf_release(partial);
+        if (candidate.child)
+            sls_conf_release(candidate.child);
         return ret;
     }
-
-    // Publish the freshly-parsed tree as the new current generation. Reassigning
-    // here drops g_current_conf's reference to the previous generation; that tree
-    // is freed now unless a retiring CSLSManager still holds it (SIGHUP reload),
-    // in which case it lives until that manager is destroyed.
-    g_current_conf = std::shared_ptr<sls_conf_base_t>(sls_first_conf.child, sls_conf_release);
+    if (!candidate.child)
+    {
+        spdlog::error("Configuration has no root block.");
+        return -1;
+    }
+    generation.reset(candidate.child, sls_conf_release);
     return ret;
+}
+
+void sls_conf_publish(std::shared_ptr<sls_conf_base_t> generation)
+{
+    std::atomic_store(&g_current_conf, std::move(generation));
+}
+
+int sls_conf_open(const char *conf_file)
+{
+    std::shared_ptr<sls_conf_base_t> generation;
+    const int result = sls_conf_read(conf_file, generation);
+    if (result == 0)
+        sls_conf_publish(std::move(generation));
+    return result;
 }
 
 void sls_conf_release(sls_conf_base_t *c)
@@ -718,18 +727,17 @@ void sls_conf_close()
     // freed here only if this is its last holder (full shutdown). During a
     // SIGHUP reload this is NOT called for the old generation: it stays owned by
     // the retiring CSLSManager until that manager is destroyed.
-    g_current_conf.reset();
-    sls_first_conf.child = NULL;
+    sls_conf_publish(nullptr);
 }
 
 sls_conf_base_t *sls_conf_get_root_conf()
 {
-    return sls_first_conf.child;
+    return sls_conf_get_root_shared().get();
 }
 
 std::shared_ptr<sls_conf_base_t> sls_conf_get_root_shared()
 {
-    return g_current_conf;
+    return std::atomic_load(&g_current_conf);
 }
 
 int sls_parse_argv(int argc, char *argv[], sls_opt_t *sls_opt, sls_conf_cmd_t *conf_cmd_opt, int cmd_size)

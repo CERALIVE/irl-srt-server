@@ -334,7 +334,8 @@ bool resolve_with_timeout(const std::string &host, const std::string &service, i
 // default. The root conf is NULL in unit tests with no loaded config.
 int push_url_dns_timeout_ms()
 {
-    const sls_conf_srt_t *root = reinterpret_cast<const sls_conf_srt_t *>(sls_conf_get_root_conf());
+    const auto generation = sls_conf_get_root_shared();
+    const auto *root = static_cast<const sls_conf_srt_t *>(generation.get());
     if (root && root->push_url_dns_timeout_ms > 0)
     {
         return root->push_url_dns_timeout_ms;

@@ -31,8 +31,10 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 | `http_port` | int | `8181` | Port for the HTTP stats / control API. Exposes `/stats`, `/healthz`, and the disconnect endpoints. |
 | `cors_header` | string | `*` | Value sent in `Access-Control-Allow-Origin`. Restrict to a specific domain for production. |
 | `api_keys` | string list | (unset) | Comma separated API keys. Clients pass one in `Authorization: <key>` to use the control endpoints without the `?publisher=` query. Compared in constant time. |
-| `stat_post_url` | url | (unset) | If set, SLS POSTs the stats JSON to this URL on the interval below. |
-| `stat_post_interval` | int (seconds) | `1` | Seconds between stats POSTs (1 to 60). Startup and reload start a new interval. A request still in flight delays the next POST. |
+| `stat_post_url` | url | (unset) | Destination for stats JSON. Both URL and interval are required. Removing either on reload stops new POSTs. |
+| `stat_post_interval` | int (seconds) | (unset) | Seconds between stats POSTs (1 to 60). The example sets `1`; omission keeps posting off. Explicit `0` and out-of-range values are invalid. |
+
+Startup and a successful reload start a new interval. Workers collect stats when they adopt roles, so the first POST need not wait for a second interval. A request already in flight finishes before another can start, even across reloads. If the new file fails to parse, the server keeps its current configuration and connections.
 
 #### Publisher activity
 

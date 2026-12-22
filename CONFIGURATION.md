@@ -43,6 +43,8 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 - `bitrate` is integer kbps. It starts at zero and returns to zero after one full sampling interval (1,000 ms) without a media read. The same rule applies to publisher `kbitrate` sent to `stat_post_url`. Both use a monotonic clock, so a wall clock adjustment cannot prolong a sample. This does not disconnect the publisher.
 - `maxReaderBacklogMs` estimates peak reader lag using the last sampled rate even during silence. It stays zero if no usable rate is available.
 
+**After silence:** The first new media read advances `mediaBytesReceived` immediately, but the first rate sample includes the quiet period. With continuous delivery, `bitrate` and posted `kbitrate` can stay near zero for up to one more second. Samples update only on media reads, so sparse traffic can take longer. During recovery, `maxReaderBacklogMs` uses that new sample, not the pre-pause rate. A small positive rate can make the estimate unusually large. If the rate rounds down to zero, the estimate is zero even when `maxReaderBacklogBytes` is positive.
+
 Compare fresh reads from the same connection. Establish a new baseline on reconnect or counter decrease. A flat counter means no new payload, not necessarily a closed socket. A rising counter cannot tell whether the picture is frozen.
 
 `mbpsRecvRate` measures transport traffic including headers and retransmissions since the last reset or connection start. An authorized `?reset` returns the sample and clears shared interval statistics, including loss, drops, viewer backpressure and backlog. Use plain `/stats` for media progress without affecting other readers.

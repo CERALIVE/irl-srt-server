@@ -6,7 +6,7 @@
   `check-tracked-workspace-evidence.sh`, `check-srt-pin.sh`, `test-image-publish-contracts.sh`);
   `build-and-test` matrix: `debug`, `asan-ubsan`, `tsan` (each builds the pinned CERALIVE/srt
   and runs the full ctest suite; `debug` and `asan-ubsan` also run the player-admission,
-  reload-under-load and log-resilience E2Es, and `debug` the stats-snapshot,
+  reload-under-load and log-resilience E2Es, and `debug` the stats-snapshot, stats POST interval,
   reconnect-replay, publisher-authorization probation and log-scan E2Es) and the
   `stock-libsrt-expected-incompatible` negative leg; `clang-tidy` (baselined, srt headers from
   the Dockerfile pin); `clang-format` (changed lines); `fuzz` (four libFuzzer targets, 60 s

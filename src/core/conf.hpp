@@ -242,11 +242,14 @@ struct sls_ip_acl_t
  * conf api functions
  */
 int sls_conf_get_conf_count(sls_conf_base_t *c);
+// Stage a reload without changing the configuration used by live listeners.
+int sls_conf_read(const char *conf_file, std::shared_ptr<sls_conf_base_t> &generation);
+void sls_conf_publish(std::shared_ptr<sls_conf_base_t> generation);
 int sls_conf_open(const char *conf_file);
 void sls_conf_close();
 
 // Reference-counted handle to the configuration generation published by the
-// most recent sls_conf_open(). A CSLSManager holds this for its lifetime so the
+// most recent successful open or reload. A CSLSManager holds this for its lifetime so the
 // tree its roles/relays point into survives a SIGHUP reload (UAF fix).
 std::shared_ptr<sls_conf_base_t> sls_conf_get_root_shared();
 
@@ -269,5 +272,6 @@ struct sls_opt_t
 int sls_parse_argv(int argc, char *argv[], sls_opt_t *sls_opt, sls_conf_cmd_t *conf_cmd_opt, int cmd_size);
 
 sls_conf_cmd_t *sls_conf_find(const char *n, sls_conf_cmd_t *cmd, int size);
+// Main thread only. Concurrent readers must keep sls_conf_get_root_shared().
 sls_conf_base_t *sls_conf_get_root_conf();
 vector<string> sls_conf_string_split(const char *str, const char *delim);

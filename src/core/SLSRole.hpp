@@ -130,6 +130,10 @@ public:
     {
         return SLS_RS_INVALID == m_state;
     }
+    bool is_initialized() const
+    {
+        return SLS_RS_INITED == m_state;
+    }
 
     int write(const char *buf, int size);
 

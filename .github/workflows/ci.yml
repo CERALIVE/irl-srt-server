@@ -248,6 +248,10 @@ jobs:
           SRT_CLIENT="$PWD/build/bin/srt_client" \
             bash tests/e2e/stats_snapshot.sh
 
+      - name: Check stats POST intervals at startup and after reload
+        if: matrix.config == 'debug'
+        run: bash tests/e2e/stat_post_interval.sh
+
       - name: Reconnect-replay (viewer survives publisher restart without replay)
         if: matrix.config == 'debug'
         run: |

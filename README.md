@@ -176,6 +176,11 @@ further with `-minimize_crash=1 -runs=100000 crash-<sha1>`.
 
 ## Configuration
 
+Set both `stat_post_url` and `stat_post_interval` (1 to 60 seconds) to enable stats POSTs.
+Omitting the interval keeps posting off, so a URL alone does not start sending data.
+POSTs omit closed connections even when a publisher reconnects before the next refresh. Run
+`bash tests/e2e/stat_post_interval.sh` after a test build to check timing at startup and after reload.
+
 The full list of IRL specific configuration directives lives in [`CONFIGURATION.md`](CONFIGURATION.md). The upstream `rstular/srt-live-server` [wiki](https://github.com/rstular/srt-live-server/wiki/Directives) remains a useful reference for the base SLS directives this fork inherited, but every directive added by this fork is documented in `CONFIGURATION.md`.
 
 ### SRTLA / Bonded Connection Support

@@ -250,8 +250,6 @@ int main(int argc, char *argv[])
     std::thread http_thread;
     std::shared_ptr<std::shared_future<AsyncHttpResponse>> stat_future;
     int64_t last_stat_post_time = 0;
-    std::string stat_post_url;
-    int stat_post_interval = 0;
 
     int ret = SLS_OK;
     int httpPort = 8181;
@@ -406,12 +404,7 @@ int main(int argc, char *argv[])
         spdlog::critical("stat_post_url is too long, exiting.");
         goto EXIT_PROC;
     }
-    else if (ret > 0)
-    {
-        stat_post_url = conf_srt->stat_post_url;
-        stat_post_interval = conf_srt->stat_post_interval;
-        last_stat_post_time = sls_steady_ms();
-    }
+    last_stat_post_time = sls_steady_ms();
 
     if (strlen(conf_srt->cors_header) > 0)
     {
@@ -668,23 +661,24 @@ int main(int argc, char *argv[])
                 spdlog::info(summary_msg);
             }
         }
-        if (!stat_post_url.empty() && stat_post_interval > 0)
+        // The previous generation's POST may still be running, even when
+        // posting is now disabled. Reap it before dispatching to any new URL.
+        if (stat_future && stat_future->wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
         {
-            if (stat_future && stat_future->wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
-            {
-                auto response = stat_future->get();
-                stat_future = nullptr;
-                if (!response.success)
-                    spdlog::warn("Stats POST failed: {}", response.error);
-            }
-
-            if (!stat_future && (cur_tm_ms - last_stat_post_time >= stat_post_interval))
-            {
-                std::string stats_json = sls_manager->get_stat_info();
-                auto future = AsyncHttpClient::instance().post_async(stat_post_url, stats_json, "application/json", 10);
-                stat_future = std::make_shared<std::shared_future<AsyncHttpResponse>>(std::move(future));
-                last_stat_post_time = cur_tm_ms;
-            }
+            auto response = stat_future->get();
+            stat_future = nullptr;
+            if (!response.success)
+                spdlog::warn("Stats POST failed: {}", response.error);
+        }
+        const int64_t interval_ms = static_cast<int64_t>(conf_srt->stat_post_interval) * 1000;
+        if (!stat_future && conf_srt->stat_post_url[0] && interval_ms > 0 &&
+            cur_tm_ms - last_stat_post_time >= interval_ms)
+        {
+            std::string stats_json = sls_manager->get_stat_info();
+            auto future =
+                AsyncHttpClient::instance().post_async(conf_srt->stat_post_url, stats_json, "application/json", 10);
+            stat_future = std::make_shared<std::shared_future<AsyncHttpResponse>>(std::move(future));
+            last_stat_post_time = cur_tm_ms;
         }
 
         msleep(10);
@@ -718,6 +712,13 @@ int main(int argc, char *argv[])
             // Reload
             b_reload = 0;
             spdlog::info("Reloading SRT Live Server...");
+            std::shared_ptr<sls_conf_base_t> candidate;
+            if (sls_conf_read(sls_opt.conf_file_name, candidate) != 0 || !candidate ||
+                strcmp(candidate->name, "srt") != 0 || !candidate->child)
+            {
+                spdlog::error("Reload rejected, keeping the current configuration.");
+                continue;
+            }
             ret = sls_manager->reload();
             if (ret != SLS_OK)
             {
@@ -728,23 +729,8 @@ int main(int argc, char *argv[])
             sls_manager.reset();
             spdlog::info("Pushing old sls_manager to list.");
 
-            // Do NOT free the old config tree here. The manager just retired is
-            // still draining and its roles/listeners/relays still hold raw
-            // sls_conf_* pointers into the current generation. The tree is
-            // reference-counted and owned by each CSLSManager (see
-            // CSLSManager::start / m_conf_generation): sls_conf_open() below
-            // publishes a NEW generation while the old one stays alive until the
-            // retiring manager is destroyed by the check_invalid() sweep above.
-            // Calling sls_conf_close() here was the SIGHUP-reload use-after-free.
-            ret = sls_conf_open(sls_opt.conf_file_name);
-            if (ret != SLS_OK)
-            {
-                spdlog::critical("Reload failed (could not read config file)");
-                break;
-            }
-            spdlog::info("Successfuly reloaded config file.");
-            // Re-point the cached root conf at the new generation; the old tree
-            // it referenced is now owned solely by the retiring manager.
+            // The retiring manager retains its tree while existing streams drain.
+            sls_conf_publish(std::move(candidate));
             conf_srt = (sls_conf_srt_t *)sls_conf_get_root_conf();
 
             spdlog::info("Reloading PID file location (if needed)");
@@ -761,13 +747,7 @@ int main(int argc, char *argv[])
                 break;
             }
             g_managers.publish(sls_manager);
-            if (strlen(conf_srt->stat_post_url) > 0)
-            {
-                stat_post_url = conf_srt->stat_post_url;
-                stat_post_interval = conf_srt->stat_post_interval;
-                last_stat_post_time = sls_steady_ms();
-                stat_future = nullptr;
-            }
+            last_stat_post_time = sls_steady_ms();
 
             spdlog::info("Reloaded successfully.");
         }

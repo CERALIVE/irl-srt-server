@@ -168,6 +168,14 @@ void CSLSGroup::check_new_role()
     if (0 == role->add_to_epoll(m_eid.get()))
     {
         m_map_role[fd] = role;
+        // The sender and the worker have independent deadlines. Include a
+        // newly adopted role immediately, before the first periodic refresh.
+        if (m_stat_post_interval > 0)
+        {
+            StatEntry entry{role->get_stat_info(), role};
+            CSLSLock lock(&m_mutex_stat);
+            m_stat_info.push_back(std::move(entry));
+        }
         // Log at DEBUG level (worker operations are verbose)
         spdlog::debug("[{}] CSLSGroup::check_new_role, worker={:d}, {}={}, fd={:d}, role_map.size={:d}.",
                       fmt::ptr(this), m_worker_number, role->get_role_name(), fmt::ptr(role.get()), fd,
@@ -603,8 +611,12 @@ void CSLSGroup::get_stat_info(vector<stat_info_t> &info)
     const int64_t now_ms = sls_steady_ms();
     for (const auto &entry : m_stat_info)
     {
-        info.push_back(entry.info);
         const auto role = entry.role.lock();
-        info.back().kbitrate = role ? role->get_bitrate(now_ms) : 0;
+        // A pending close callback can outlive the connection. Check the
+        // atomic lifecycle state without running worker teardown from here.
+        if (!role || !role->is_initialized())
+            continue;
+        info.push_back(entry.info);
+        info.back().kbitrate = role->get_bitrate(now_ms);
     }
 }

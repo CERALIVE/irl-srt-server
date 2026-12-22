@@ -611,8 +611,12 @@ void CSLSGroup::get_stat_info(vector<stat_info_t> &info)
     const int64_t now_ms = sls_steady_ms();
     for (const auto &entry : m_stat_info)
     {
-        info.push_back(entry.info);
         const auto role = entry.role.lock();
-        info.back().kbitrate = role ? role->get_bitrate(now_ms) : 0;
+        // A pending close callback can outlive the connection. Check the
+        // atomic lifecycle state without running worker teardown from here.
+        if (!role || !role->is_initialized())
+            continue;
+        info.push_back(entry.info);
+        info.back().kbitrate = role->get_bitrate(now_ms);
     }
 }

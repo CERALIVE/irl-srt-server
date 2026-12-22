@@ -266,7 +266,10 @@ Upstream offers are not pursued, by the owner's decision on 2026-10-28.
 `src/srt-live-server.cpp` compares elapsed milliseconds with the configured
 seconds converted to milliseconds. Both settings are required. An old POST
 remains in flight across reloads. `SLSGroup.cpp` includes newly adopted roles
-before the first periodic refresh. `conf.cpp` and `conf.hpp` stage the new
+before the first periodic refresh and checks the atomic role state in
+`SLSRole.hpp` at POST time. `tests/test_dualstack_publisher.cpp` checks
+that a same-key reconnect leaves just the replacement in the posted rows.
+`conf.cpp` and `conf.hpp` stage the new
 tree before listener retirement. `common.cpp` and `SLSPushUrlValidator.cpp`
 hold their configuration reference during concurrent reads.
 
@@ -345,7 +348,7 @@ C, D and E, restricted to `src/`, is the same thirty-eight:
 | `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
 | `src/core/SLSRole.cpp` | A3, C1, C4, C7, E1, E3, E6, E11 |
-| `src/core/SLSRole.hpp` | A3, C5, C7, E1, E3, E4, E11 |
+| `src/core/SLSRole.hpp` | A3, C5, C7, D2, E1, E3, E4, E11 |
 | `src/core/SLSRoleList.cpp` | C5, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | E6 |

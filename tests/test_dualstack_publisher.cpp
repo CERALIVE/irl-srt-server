@@ -259,6 +259,57 @@ TEST_CASE("same-key publisher reconnect changes connectionId even before either 
     CHECK(fresh.at("mediaBytesReceived") == 0);
 }
 
+TEST_CASE("stats POST lists only the replacement publisher after a reconnect within one refresh interval")
+{
+    PublisherPath path;
+    path.open(" allow publish all;", true);
+    CSLSGroup worker;
+    REQUIRE(worker.init_epoll() == 0);
+    worker.set_role_list(&path.roles);
+    worker.set_stat_post_interval(60);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    const auto adopt = [&]
+    {
+        path.publish(AF_INET, true);
+        auto publisher = path.roles.pop();
+        REQUIRE(publisher != nullptr);
+        publisher->set_idle_streams_timeout(10);
+        REQUIRE(path.roles.push(publisher) == 0);
+        while (path.roles.size() && std::chrono::steady_clock::now() < deadline)
+            worker.handler();
+        REQUIRE(path.roles.size() == 0);
+        return publisher;
+    };
+    const auto posted = [&]
+    {
+        std::vector<stat_info_t> rows;
+        worker.get_stat_info(rows);
+        return rows;
+    };
+
+    auto first = adopt();
+    REQUIRE(posted().size() == 1);
+    first->mark_invalid();
+    CHECK(posted().empty());
+    while (!path.publishers.get_publishers().empty() && std::chrono::steady_clock::now() < deadline)
+        worker.handler();
+    REQUIRE(path.publishers.get_publishers().empty());
+    CHECK(posted().empty()); // A pending close callback can still own the uninitialized role.
+    first.reset();
+    REQUIRE(srt_close(path.client) == 0);
+    path.client = SRT_INVALID_SOCK;
+
+    const int events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
+    REQUIRE(srt_epoll_add_usock(path.poll, path.listener->get_fd(), &events) == 0);
+    auto second = adopt();
+    REQUIRE(std::chrono::steady_clock::now() < deadline);
+    const auto rows = posted();
+    REQUIRE(rows.size() == 1);
+    CHECK(rows.front().remote_port == second->get_stat_info().remote_port);
+    second->uninit();
+    worker.uninit_epoll();
+}
+
 TEST_CASE("publisher ACL runtime covers native IPv6 wildcard and mapped IPv4 paths")
 {
     char v6[INET6_ADDRSTRLEN]{};

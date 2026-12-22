@@ -34,7 +34,9 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 | `stat_post_url` | url | (unset) | Destination for stats JSON. Both URL and interval are required. Removing either on reload stops new POSTs. |
 | `stat_post_interval` | int (seconds) | (unset) | Seconds between stats POSTs (1 to 60). The example sets `1`; omission keeps posting off. Explicit `0` and out-of-range values are invalid. |
 
-Startup and a successful reload start a new interval. Workers collect stats when they adopt roles, so the first POST need not wait for a second interval. A request already in flight finishes before another can start, even across reloads. If the new file fails to parse, the server keeps its current configuration and connections.
+Startup and a successful reload start a new interval. Workers collect stats when they adopt roles, so the first POST need not wait for a second interval. Each POST excludes closed connections, even if a replacement joined before the next refresh. A connected but silent publisher stays listed with `kbitrate` zero after one second.
+
+A request already in flight finishes before another can start, even across reloads. If the new file fails to parse, the server keeps its current configuration and connections.
 
 #### Publisher activity
 

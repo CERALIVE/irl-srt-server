@@ -64,7 +64,7 @@ CSLSGroup::CSLSGroup()
     m_worker_number = 0;
     m_reload = false;
 
-    m_stat_post_last_tm_ms = sls_gettime_ms();
+    m_stat_post_last_tm_ms = sls_steady_ms();
     m_stat_post_interval = 5; // 5s default
     m_last_idle_check_ms = 0; // force idle_check on the first iteration
 }
@@ -373,7 +373,7 @@ void CSLSGroup::maybe_idle_check()
     // pre-eventfd loop had (its unconditional trailing msleep paced the
     // whole loop to ~POLLING_TIME) without reintroducing that sleep on
     // the data path.
-    int64_t now_ms = sls_gettime_ms();
+    const int64_t now_ms = sls_steady_ms();
     if (now_ms - m_last_idle_check_ms < IDLE_CHECK_INTERVAL)
         return;
     m_last_idle_check_ms = now_ms;
@@ -449,11 +449,11 @@ void CSLSGroup::check_invalid_sock()
 {
     bool update_stat_info = false;
     int64_t cur_time_ms = sls_gettime_ms();
-    int d = cur_time_ms - m_stat_post_last_tm_ms;
-    if (d >= m_stat_post_interval * 1000)
+    const int64_t now_ms = sls_steady_ms();
+    if (now_ms - m_stat_post_last_tm_ms >= static_cast<int64_t>(m_stat_post_interval) * 1000)
     {
         update_stat_info = true;
-        m_stat_post_last_tm_ms = cur_time_ms;
+        m_stat_post_last_tm_ms = now_ms;
     }
 
     // Collect this pass's per-role stats into a worker-local vector and swap it
@@ -464,7 +464,7 @@ void CSLSGroup::check_invalid_sock()
     // locally first lets the reader keep seeing the previous complete snapshot
     // until the new one is swapped in atomically; the lock is never held across
     // the role iteration or the get_stat_info() call.
-    std::vector<stat_info_t> local_stat_info;
+    std::vector<StatEntry> local_stat_info;
     if (update_stat_info)
         local_stat_info.reserve(m_map_role.size());
 
@@ -483,7 +483,7 @@ void CSLSGroup::check_invalid_sock()
 
         if (update_stat_info)
         {
-            local_stat_info.push_back(role->get_stat_info());
+            local_stat_info.push_back({role->get_stat_info(), role});
         }
 
         int state = role->get_state(cur_time_ms);
@@ -598,5 +598,13 @@ void CSLSGroup::set_stat_post_interval(int interval)
 void CSLSGroup::get_stat_info(vector<stat_info_t> &info)
 {
     CSLSLock lock(&m_mutex_stat);
-    info.insert(info.end(), m_stat_info.begin(), m_stat_info.end());
+    // A cached snapshot may span several bitrate intervals. Read the atomic
+    // rate at POST time without keeping the connection alive between posts.
+    const int64_t now_ms = sls_steady_ms();
+    for (const auto &entry : m_stat_info)
+    {
+        info.push_back(entry.info);
+        const auto role = entry.role.lock();
+        info.back().kbitrate = role ? role->get_bitrate(now_ms) : 0;
+    }
 }

@@ -87,6 +87,7 @@ int CSLSListener::uninit_locked()
     {
         if (pending.publisher)
             pending.publisher->uninit();
+        m_map_publisher->remove_waiting(pending.key_stream_name, pending.publisher.get());
     }
     m_pending_publisher_connections.clear();
     for (auto &pending : m_pending_player_admissions)

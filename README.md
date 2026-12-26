@@ -40,6 +40,8 @@ CI checks public actions in `build-check.yml`, `ci.yml` and `publish-image.yml` 
 
 Both image workflows run `scripts/verify-image-libsrt.sh` with a minimal SRTLA publisher configuration. The check requires the exact libsrt version banner and `srtla_patches=on` and rejects any `SRTO_SRTLAPATCHES failure`. It does not test the default configuration.
 
+**Publisher goodbye.** When a publisher disconnects, SRT still holds the media of its last latency window. The server passes it on at the normal pace before it drops the stream, so viewers see the end. The next publisher of the same stream is accepted at once: it stays connected and follows when the old media has played out. See [when a publisher disconnects](CONFIGURATION.md#when-a-publisher-disconnects).
+
 **Relay pushers.** An asynchronous connect is not ready for media until its socket is `SRTS_CONNECTED`. While `SRTS_CONNECTING`, the pusher yields to the existing worker tick without draining the publisher ring. Failed or timed-out connections use the existing close and manager reconnect path; they do not block other sessions.
 
 ## Requirements

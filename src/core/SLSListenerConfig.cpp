@@ -124,6 +124,12 @@ int CSLSListener::init_conf_app()
     {
         m_publisher_first_data_grace_role = conf_server->publisher_first_data_grace;
     }
+    const int64_t held_media_max_mb = conf_server->publisher_held_media_max_mb > 0
+                                          ? conf_server->publisher_held_media_max_mb
+                                          : SLS_DEFAULT_PUBLISHER_HELD_MEDIA_MAX_MB;
+    // libsrt keeps every received packet in a unit of its segment size, 1500
+    // bytes, however little is in it.
+    m_held_packets_max = held_media_max_mb * 1024 * 1024 / 1500;
     strlcpy(m_http_url_role, conf_server->on_event_url, sizeof(m_http_url_role));
     strlcpy(m_player_key_auth_url, conf_server->player_key_auth_url, sizeof(m_player_key_auth_url));
     const sls_player_key_settings_t player_key = sls_player_key_settings(conf_server);

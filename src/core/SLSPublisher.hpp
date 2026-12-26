@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <vector>
 #include <memory>
 
@@ -127,7 +128,48 @@ public:
         return true;
     }
 
+    // At the peer's goodbye libsrt still holds the media of the last latency
+    // window. The role stays until each packet was read when it is due.
+    bool drain_after_goodbye() override;
+
+    // The next three are for the listener, on behalf of a publisher that wants
+    // this one's stream. Any thread.
+    //
+    // Whether this role's connection is over, also when its worker has not
+    // noticed yet.
+    bool has_peer_left();
+    // Gives the stream and its ring to one successor, once this role will not
+    // write to the ring again. False until then.
+    bool hand_over_stream();
+    void cut_drain() override;
+    int held_packets() const override
+    {
+        return m_drain_cut.load(std::memory_order_relaxed) ? 0 : m_held_packets.load(std::memory_order_relaxed);
+    }
+
+    // Asks libsrt how much a departed peer left behind. Only for the thread
+    // that owns the role.
+    int count_held_packets();
+
 private:
+    // DRAINING: held media is still being read. DRAINED: the ring stays for a
+    // moment for its readers, or for a successor. The owning worker moves the
+    // state forward; only the listener sets HANDED_OVER.
+    enum class Drain
+    {
+        LIVE,
+        DRAINING,
+        DRAINED,
+        HANDED_OVER,
+        CLOSED
+    };
+    std::atomic<Drain> m_drain{Drain::LIVE};
+    std::atomic<bool> m_drain_cut{false};
+    std::atomic<int> m_held_packets{0};
+    int64_t m_drain_deadline_ms = 0;
+    int64_t m_ring_release_ms = 0;
+    void read_held_media();
+
     // Spawns a CSLSPusherManager carrying the URLs in m_push_urls. Called
     // once per publisher lifetime, lazily after the webhook response.
     void try_spawn_dynamic_pusher();

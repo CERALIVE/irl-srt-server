@@ -66,6 +66,7 @@ int idle_streams_timeout;        // unit s; -1: unlimited
 int player_idle_streams_timeout; // unit s; players only; 0 = inherit idle_streams_timeout; -1: unlimited
 int publisher_first_data_grace;  // ms added on top of negotiated latency before a silent new publisher is reaped;
                                 // 0=default(3000), -1=disabled
+int publisher_held_media_max_mb; // memory all departed publishers together may hold; 0 = default 256
 char on_event_url[URL_MAX_LEN];
 char player_key_auth_url[URL_MAX_LEN];
 int player_key_auth_timeout;
@@ -115,6 +116,10 @@ SLS_SET_CONF(server, string, domain_player, "play domain", 1, URL_MAX_LEN - 1),
                  "ms added on top of a new publisher's negotiated SRT latency to form the deadline by which it must "
                  "deliver its first media packet or be reaped (0 = default 3000ms, -1 = disabled)",
                  -1, 60000),
+    SLS_SET_CONF(server, int, publisher_held_media_max_mb,
+                 "memory (MB) that publishers which disconnected may hold together until their media has played out "
+                 "(0 = default 256)",
+                 0, 65536),
     SLS_SET_CONF(server, string, on_event_url, "on connect/close http url", 1, URL_MAX_LEN - 1),
     SLS_SET_CONF(server, string, player_key_auth_url, "player key authentication API endpoint", 1, URL_MAX_LEN - 1),
     SLS_SET_CONF(server, int, player_key_auth_timeout, "player key authentication timeout (ms)", 1, 30000),
@@ -235,6 +240,8 @@ private:
     // squatting (or, with the takeover guard, repeatedly evicting) a real
     // broadcaster's key. 0 = disabled.
     int m_publisher_first_data_grace_role;
+    // publisher_held_media_max_mb, in packets.
+    int64_t m_held_packets_max = 0;
     stat_info_t m_stat_info;
     char m_default_sid[1024];
     char m_http_url_role[URL_MAX_LEN];
@@ -340,10 +347,11 @@ private:
     int m_player_pending_max_per_ip{0};
     bool m_player_pending_count_loopback{false};
 
-    // Publishers awaiting the server-level on_connect webhook stay owned by
+    // Publishers awaiting the server-level on_connect webhook, or the last
+    // media of a publisher that said goodbye on the same stream, stay owned by
     // the listener. They are neither published in m_map_publisher nor handed
-    // to a role worker until authorization succeeds, so concurrent stats and
-    // takeover logic can never observe a partially admitted role.
+    // to a role worker until then, so concurrent stats and takeover logic can
+    // never observe a partially admitted role. Oldest first.
     struct PendingPublisherConnection
     {
         std::shared_ptr<CSLSPublisher> publisher;
@@ -353,14 +361,20 @@ private:
         std::string session_id;
         std::string peer_name;
         int peer_port = 0;
+        bool authorized = false;
+        // Steady clock: when its own first media is due. It waits for its
+        // predecessor until then, which costs its viewers nothing.
+        int64_t media_due_ms = 0;
     };
     std::vector<PendingPublisherConnection> m_pending_publisher_connections;
     // Publish a pending publisher: re-evaluate takeover now that the webhook
     // has resolved, complete every binding, then insert into m_map_publisher
-    // and hand the role to a worker. Consumes `pending` either way.
+    // and hand the role to a worker. SLS_PENDING keeps `pending` waiting for a
+    // predecessor that is still playing out; any other result consumes it.
     int finish_publisher_accept(PendingPublisherConnection &pending);
-    // Advance held publishers: admit those whose authorization resolved,
-    // tear down those refused or expired. Worker-tick driven.
+    // Advance held publishers: admit those whose authorization resolved and
+    // whose predecessor is done, tear down those refused or expired.
+    // Worker-tick driven.
     void drive_pending_publisher_connections();
 
     // Rate limiting structure

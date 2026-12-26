@@ -48,6 +48,16 @@ constexpr size_t MAX_PENDING_PUBLISHER_CONNECTIONS = 1024;
 // few ms, so it always reads as active here.
 constexpr int64_t ACTIVE_INCUMBENT_RECV_WINDOW_MS = 1000;
 
+// How many of the held publishers may belong to one stream. Publishers that
+// said goodbye keep their place until their media has played out, and with it
+// up to a full receive buffer. The next one takes the place of the oldest.
+constexpr size_t MAX_PENDING_PUBLISHERS_PER_STREAM = 4;
+
+// How long past its own latency window a replacement lets the previous
+// publisher play out. Both windows normally end in order; the margin covers two
+// connections that measured a different network delay.
+constexpr int64_t HANDOVER_MARGIN_MS = 500;
+
 // IP-ACL match outcome shared between the publisher and player ACL paths.
 enum class AclMatch
 {
@@ -796,34 +806,61 @@ int CSLSListener::handler()
     // Takeover is NOT evaluated here any more: it moved into
     // finish_publisher_accept, after authorization resolves, so an
     // unauthenticated caller can never evict a live incumbent. What remains at
-    // accept time is the bound on how many unauthorized sockets may be held,
-    // and a per-stream dedup so one key cannot open an unbounded number of
-    // concurrent authorization requests.
-    if (strlen(m_http_url_role) > 0)
+    // accept time is the bound on how many sockets may be held, and a
+    // per-stream dedup so one key cannot open an unbounded number of
+    // concurrent authorization requests. Held publishers that said goodbye
+    // themselves do not block the next one, which queues behind them.
+    if (m_pending_publisher_connections.size() >= MAX_PENDING_PUBLISHER_CONNECTIONS)
     {
-        if (m_pending_publisher_connections.size() >= MAX_PENDING_PUBLISHER_CONNECTIONS)
-        {
-            SLS_REFUSAL_LOG(
-                SLSSecurityEvent::ADMISSION_REFUSAL, warn,
-                "[connection:{}] deferred publisher accept: pending cap reached ({}), refusing stream='{}'.",
-                session_id, m_pending_publisher_connections.size(), key_stream_name);
-            srt->libsrt_close();
-            delete srt;
-            return client_count;
-        }
-        for (const auto &pending : m_pending_publisher_connections)
-        {
-            if (pending.key_stream_name == key_stream_name)
-            {
-                SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
-                                "[connection:{}] deferred publisher accept: authorization already pending for "
-                                "stream='{}', refusing duplicate.",
-                                session_id, key_stream_name);
-                srt->libsrt_close();
-                delete srt;
-                return client_count;
-            }
-        }
+        SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
+                        "[connection:{}] deferred publisher accept: pending cap reached ({}), refusing stream='{}'.",
+                        session_id, m_pending_publisher_connections.size(), key_stream_name);
+        srt->libsrt_close();
+        delete srt;
+        return client_count;
+    }
+    if (m_map_publisher->is_paused(key_stream_name, sls_steady_ms()))
+    {
+        SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
+                        "[connection:{}] deferred publisher accept: stream='{}' just lost media to the limit for "
+                        "departed publishers, refusing another.",
+                        session_id, key_stream_name);
+        srt->libsrt_close();
+        delete srt;
+        return client_count;
+    }
+    size_t queued = 0;
+    bool contested = false;
+    auto oldest = m_pending_publisher_connections.end();
+    for (auto it = m_pending_publisher_connections.begin(); it != m_pending_publisher_connections.end(); ++it)
+    {
+        if (it->key_stream_name != key_stream_name)
+            continue;
+        if (queued++ == 0)
+            oldest = it;
+        if (it->authorized && it->publisher->has_peer_left())
+            it->publisher->on_close(); // the backend hears of this goodbye before it is asked about the next one
+        else
+            contested = true;
+    }
+    if (contested)
+    {
+        SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
+                        "[connection:{}] deferred publisher accept: {} already pending for stream='{}', refusing "
+                        "another.",
+                        session_id, queued, key_stream_name);
+        srt->libsrt_close();
+        delete srt;
+        return client_count;
+    }
+    if (queued >= MAX_PENDING_PUBLISHERS_PER_STREAM)
+    {
+        // All of them have left, so only the media the oldest still holds is lost.
+        spdlog::info("[connection:{}] {} departed publishers already wait for stream='{}', dropping the oldest.",
+                     session_id, queued, key_stream_name);
+        oldest->publisher->uninit();
+        m_map_publisher->remove_waiting(key_stream_name, oldest->publisher.get());
+        m_pending_publisher_connections.erase(oldest);
     }
 
     std::shared_ptr<CSLSPublisher> pub_sp = std::make_shared<CSLSPublisher>();
@@ -892,23 +929,23 @@ int CSLSListener::handler()
     pending.session_id = session_id;
     pending.peer_name = peer_name;
     pending.peer_port = peer_port;
+    pending.media_due_ms = sls_steady_ms() + final_latency;
 
     // An ungated deployment (and a cached-authorization hit) resolves on the
     // first poll, so the common path still admits synchronously.
-    if (SLS_OK == pub->check_http_passed())
-    {
-        finish_publisher_accept(pending);
+    pending.authorized = SLS_OK == pub->check_http_passed();
+    if (pending.authorized && queued == 0 && SLS_PENDING != finish_publisher_accept(pending))
         return client_count;
-    }
     if (pub->is_invalid())
     {
         pub->uninit();
         return client_count;
     }
 
+    spdlog::debug("[connection:{}] holding publisher for stream='{}' before publication: {}.", session_id,
+                  key_stream_name, pending.authorized ? "previous publisher still plays out" : "authorization pending");
+    m_map_publisher->add_waiting(pending.key_stream_name, pub_sp);
     m_pending_publisher_connections.push_back(std::move(pending));
-    spdlog::debug("[connection:{}] publisher authorization pending for stream='{}'; holding before publication.",
-                  session_id, key_stream_name);
     return client_count;
 }
 
@@ -927,7 +964,23 @@ int CSLSListener::finish_publisher_accept(PendingPublisherConnection &pending)
     // still owns the role. The active-incumbent guard keeps a broadcaster that
     // is currently delivering media from being evicted by a newcomer at all.
     std::shared_ptr<CSLSRole> incumbent = m_map_publisher->get_publisher(pending.key_stream_name);
-    if (incumbent)
+    std::shared_ptr<CSLSPublisher> departed = std::dynamic_pointer_cast<CSLSPublisher>(incumbent);
+    if (departed && !departed->has_peer_left())
+        departed.reset();
+    if (departed)
+    {
+        // Its peer is gone, so there is nobody to protect: this role follows as
+        // soon as the last held media was passed on, and stays connected until
+        // then. It takes over the ring too, so viewers read straight on.
+        if (!departed->hand_over_stream())
+        {
+            if (sls_steady_ms() >= pending.media_due_ms + HANDOVER_MARGIN_MS)
+                departed->cut_drain();
+            return SLS_PENDING;
+        }
+        m_map_data->reset_parsers(pending.key_stream_name.c_str());
+    }
+    else if (incumbent)
     {
         if (incumbent->is_takeover_protected() &&
             incumbent->has_recent_recv_data(sls_gettime_ms(), ACTIVE_INCUMBENT_RECV_WINDOW_MS))
@@ -957,7 +1010,7 @@ int CSLSListener::finish_publisher_accept(PendingPublisherConnection &pending)
     pub->set_role_list(m_list_role);
     pub->set_listen_port(m_port);
 
-    if (SLS_OK != m_map_publisher->set_push_2_publisher(pending.key_stream_name, pub_sp))
+    if (SLS_OK != m_map_publisher->set_push_2_publisher(pending.key_stream_name, pub_sp, departed.get()))
     {
         spdlog::warn("[{}] CSLSListener::finish_publisher_accept, publisher map insertion failed, stream='{}'.",
                      fmt::ptr(this), pending.key_stream_name);
@@ -965,6 +1018,7 @@ int CSLSListener::finish_publisher_accept(PendingPublisherConnection &pending)
         return SLS_ERROR;
     }
 
+    pub->set_handoff_time(sls_gettime_ms());
     m_list_role->push(pub_sp);
     spdlog::info("[{}] CSLSListener::finish_publisher_accept, new publisher[{}:{:d}], stream='{}'.", fmt::ptr(this),
                  pending.peer_name, pending.peer_port, pending.key_stream_name);
@@ -1420,6 +1474,7 @@ void CSLSListener::on_worker_tick()
     // any connections held open waiting on those results.
     drain_player_key_validations();
     drive_pending_publisher_connections();
+    m_map_publisher->limit_held_packets(m_held_packets_max, sls_steady_ms());
     drive_pending_player_connections();
     drive_pending_player_admissions();
 }
@@ -1507,18 +1562,42 @@ void CSLSListener::drive_pending_publisher_connections()
 
         if (SLS_OK == pub->check_http_passed())
         {
-            finish_publisher_accept(*it);
-            it = m_pending_publisher_connections.erase(it);
+            it->authorized = true;
+            // Its session is over, even if its own media has yet to play out.
+            if (pub->has_peer_left())
+            {
+                pub->on_close();
+                pub->count_held_packets();
+            }
+            // /disconnect. Checked only after the verdict: the backend may have
+            // let it in by then, and is owed the close hook.
+            if (pub->is_kick_requested())
+            {
+                pub->uninit();
+            }
+            else
+            {
+                const bool queued = std::any_of(m_pending_publisher_connections.begin(), it,
+                                                [it](const PendingPublisherConnection &earlier)
+                                                { return earlier.key_stream_name == it->key_stream_name; });
+                if (queued || SLS_PENDING == finish_publisher_accept(*it))
+                {
+                    ++it;
+                    continue;
+                }
+            }
         }
         else if (pub->is_invalid())
         {
             pub->uninit();
-            it = m_pending_publisher_connections.erase(it);
         }
         else
         {
             ++it;
+            continue;
         }
+        m_map_publisher->remove_waiting(it->key_stream_name, pub);
+        it = m_pending_publisher_connections.erase(it);
     }
 }
 

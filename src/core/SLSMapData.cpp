@@ -465,6 +465,21 @@ void CSLSMapData::set_timecode_scan(const char *key, bool enabled)
                  key);
 }
 
+void CSLSMapData::reset_parsers(const char *key)
+{
+    CSLSLock lock(&m_rwclock, true);
+    auto item_cc = m_map_cc_state.find(std::string_view{key});
+    if (item_cc != m_map_cc_state.end())
+        sls_init_ts_cc_state(item_cc->second);
+    // The new publisher opts in again with its first packet.
+    auto item_tc = m_map_tc_state.find(std::string_view{key});
+    if (item_tc != m_map_tc_state.end())
+    {
+        delete item_tc->second;
+        m_map_tc_state.erase(item_tc);
+    }
+}
+
 bool CSLSMapData::get_timecode_stats(const char *key, TimecodeStats &stats, int clear)
 {
     stats = TimecodeStats();

@@ -198,7 +198,7 @@ five Section-A ports (`b294de0`, `80f5ff4`, `fcf0df4`, `6fb21f7`, `7bfdbe8`).
 Four are `port(sls):` follow-ups that restore a CERALIVE-`master` detail the
 first port dropped, or answer a clang-tidy/clang-analyzer finding the port
 brought into the diff gate's scope; two are whitespace-only `style(core):`
-commits for the changed-lines clang-format gate. C7 fixes publisher stats. None of them has a legacy row
+commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream. None of them has a legacy row
 because none of them corresponds to a single legacy commit.
 
 | # | `main` SHA | Subject | Files | Category | Disposition |
@@ -210,8 +210,9 @@ because none of them corresponds to a single legacy commit.
 | C5 | `acfb5e5` | `style(core): drop stray blank lines flagged by the clang-format gate` | `src/core/SLSRole.hpp`, `src/core/SLSRoleList.cpp` | style | style-only (whitespace) |
 | C6 | `3c88a1c` | `style(core): join the prune_locked lambda brace for clang-format 14` | `src/core/SLSPlayerRegistry.cpp` | style | style-only (whitespace) |
 | C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
+| C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 
-Row count: 7.
+Row count: 8.
 
 - **C7.** The receive callback cannot update bitrate during silence. At readout,
   expire the sample after one interval and report cumulative media bytes even
@@ -219,6 +220,34 @@ Row count: 7.
   before media, during delivery, through silence, on resumption and across a
   same-key reconnect. `tests/test_thread_races.cpp` covers monotonic expiry,
   posted rates, backlog duration and concurrent reads.
+- **C8 (owner request, 2026-12-26).** A goodbye closed the publisher at once and
+  threw away what SRT held for the latency window. The publisher now drains:
+  its worker tick reads each held packet when it is due, for at most the
+  latency plus one second. libsrt sends no read events after a goodbye, which
+  is why the tick does it. A replacement waits in the listener's pending list,
+  connected, and then takes over the ring, so its first packets reach the
+  viewers too. It waits no longer than its own latency plus 500 ms. Takeover
+  of a publisher that is still connected is unchanged. `on_close` is still sent
+  at the goodbye, also by a publisher that leaves while it waits: the platform
+  admits a same-key reconnect by it. Four publishers per stream may wait; the
+  next one takes the place of the oldest, which has always left by then. What
+  bounds the memory is `publisher_held_media_max_mb`: each departed publisher
+  can hold a full receive buffer, 48 MB, so the listener's tick adds up what
+  libsrt still holds for all of them, on air and waiting, and over the limit
+  drops the oldest session of the stream that holds most. That stream gets no
+  new publisher for two seconds, because libsrt frees a closed connection that
+  late and a flood would fill memory faster. The handoff list's 5 s limit counts from the
+  handover, not from the connect, or it would drop whoever waited longer.
+  `/disconnect` ends the waiting ones too, in every `server` block and every
+  live generation, because one may only wait where another is on air. One whose
+  `on_connect` verdict is open is ended when the verdict arrives, so the
+  backend still gets its `on_close`. What is not recovered is media behind a
+  packet that never arrived, because libsrt skips such a gap only while the
+  connection is up, and media that libsrt itself drops: it frees a departed
+  connection after 60 cleanup passes, and every closed socket in the process
+  triggers one. Pullers do not drain.
+  `tests/test_publisher_goodbye.cpp` covers it over real SRT sockets,
+  `tests/e2e/reload_under_load.sh` covers `/disconnect` after a reload.
 
 - **C1 `29a1299`.** The A5/A6 ports carried the first-data probation window but
   not the authorization carve-out CERALIVE `master` had alongside it, so a
@@ -314,9 +343,9 @@ Section E merged in PR #28 at `b6b1ad87f8d7354cb60e06d22fc7d43240f558a2`. The
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists thirty-eight files. The union of the `Port @ main`
+lists forty-three files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same thirty-eight:
+C, D and E, restricted to `src/`, is the same forty-three:
 
 | File | Recorded by |
 |------|-------------|
@@ -327,37 +356,42 @@ C, D and E, restricted to `src/`, is the same thirty-eight:
 | `src/core/SLSGenerationSet.hpp` | E2 |
 | `src/core/SLSGroup.cpp` | C7, D2, E3, E4, E11 |
 | `src/core/SLSGroup.hpp` | C7, E4, E11 |
-| `src/core/SLSListener.hpp` | A5, E3, E12 |
+| `src/core/SLSListener.hpp` | A5, C8, E3, E12 |
 | `src/core/SLSListenerAuth.cpp` | E3, E6 |
-| `src/core/SLSListenerConfig.cpp` | E3, E12 |
-| `src/core/SLSListenerCore.cpp` | A5, E3 |
-| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, E1, E3, E5, E6 |
+| `src/core/SLSListenerConfig.cpp` | C8, E3, E12 |
+| `src/core/SLSListenerCore.cpp` | A5, C8, E3 |
+| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, E1, E3, E5, E6 |
 | `src/core/SLSLog.cpp` | E5, E6 |
 | `src/core/SLSLog.hpp` | E6 |
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
-| `src/core/SLSManager.cpp` | C7, E1, E2, E3, E4, E5, E6, E9 |
+| `src/core/SLSManager.cpp` | C7, C8, E1, E2, E3, E4, E5, E6, E9 |
 | `src/core/SLSManager.hpp` | E1, E2, E4, E9 |
+| `src/core/SLSMapData.cpp` | C8 |
+| `src/core/SLSMapData.hpp` | C8 |
+| `src/core/SLSMapPublisher.cpp` | C8 |
+| `src/core/SLSMapPublisher.hpp` | C8 |
 | `src/core/SLSPlayer.cpp` | E3, E4 |
 | `src/core/SLSPlayer.hpp` | E3, E4 |
 | `src/core/SLSPlayerRegistry.cpp` | C6, E1, E3 |
 | `src/core/SLSPlayerRegistry.hpp` | E1, E3 |
-| `src/core/SLSPublisher.cpp` | A1, A3 |
-| `src/core/SLSPublisher.hpp` | A1 |
+| `src/core/SLSPublisher.cpp` | A1, A3, C8 |
+| `src/core/SLSPublisher.hpp` | A1, C8 |
 | `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
-| `src/core/SLSRole.cpp` | A3, C1, C4, C7, E1, E3, E6, E11 |
-| `src/core/SLSRole.hpp` | A3, C5, C7, D2, E1, E3, E4, E11 |
-| `src/core/SLSRoleList.cpp` | C5, E3, E4 |
+| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, E1, E3, E6, E11 |
+| `src/core/SLSRole.hpp` | A3, C5, C7, C8, D2, E1, E3, E4, E11 |
+| `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | E6 |
 | `src/core/TSFileTimeReader.cpp` | A7 |
 | `src/core/common.cpp` | D2, E11 |
 | `src/core/conf.cpp` | D2, E8 |
 | `src/core/conf.hpp` | D2, E8 |
+| `src/core/constants.hpp` | C8 |
 | `src/core/sls_idle.hpp` | C1 |
-| `src/srt-live-server.cpp` | C7, D2, E1, E2, E6, E7, E11 |
+| `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on
 `main`, add it to Section A's `Port @ main` column (if it re-implements a legacy

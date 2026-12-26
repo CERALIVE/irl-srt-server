@@ -19,6 +19,10 @@
 // jitter on top of that.
 static const int SLS_DEFAULT_PUBLISHER_FIRST_DATA_GRACE_MS = 3000;
 
+// Default for the conf directive publisher_held_media_max_mb. Twelve streams of
+// 20 Mbps that all end at once with a latency of 5000 ms hold 170 MB.
+static const int SLS_DEFAULT_PUBLISHER_HELD_MEDIA_MAX_MB = 256;
+
 #ifdef NDEBUG
 static const spdlog::level::level_enum DEFAULT_LOG_LEVEL = spdlog::level::info;
 #else

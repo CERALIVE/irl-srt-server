@@ -39,6 +39,17 @@
  */
 SLS_CONF_DYNAMIC_IMPLEMENT(app)
 
+namespace
+{
+// Held media is due within the latency window. The margin covers clock drift;
+// past it the rest is dropped, so a peer whose timestamps lie far ahead cannot
+// keep the stream.
+constexpr int64_t DRAIN_MARGIN_MS = 1000;
+// How long the ring outlives the last packet put into it. Players on other
+// workers read it every ~10 ms.
+constexpr int64_t RING_TAIL_MS = 100;
+} // namespace
+
 /**
  * CSLSPublisher class implementation
  */
@@ -98,6 +109,8 @@ int CSLSPublisher::init()
 int CSLSPublisher::uninit()
 {
     int ret = SLS_OK;
+    // From here on no successor can claim the ring this call may remove.
+    const bool handed_over = Drain::HANDED_OVER == m_drain.exchange(Drain::CLOSED, std::memory_order_acq_rel);
 
     // Dynamic pusher teardown order is load-bearing (UAF fix): (1) detach+kick
     // the child pushers so none reconnects through the manager; (2) drop the
@@ -109,7 +122,12 @@ int CSLSPublisher::uninit()
         m_dynamic_pusher_manager->detach_child_relays();
     }
 
-    if (m_map_data)
+    if (handed_over)
+    {
+        spdlog::info("[{}] CSLSPublisher::uninit, session end stream={}, its replacement keeps the ring.",
+                     fmt::ptr(this), m_map_data_key);
+    }
+    else if (m_map_data)
     {
         // Ownership check before deleting the ring by key. The takeover flow
         // (kick incumbent -> reap -> refuse new conn -> re-register) means the
@@ -184,6 +202,95 @@ void CSLSPublisher::on_worker_tick()
 {
     if (!m_http_passed.load(std::memory_order_acquire))
         check_http_passed();
+    if (is_invalid())
+        return;
+    switch (m_drain.load(std::memory_order_acquire))
+    {
+    case Drain::DRAINING:
+        read_held_media();
+        break;
+    case Drain::DRAINED:
+        if (sls_steady_ms() >= m_ring_release_ms)
+            mark_invalid();
+        break;
+    case Drain::HANDED_OVER:
+        mark_invalid();
+        break;
+    default:
+        break;
+    }
+}
+
+bool CSLSPublisher::drain_after_goodbye()
+{
+    // Once begun, the worker tick reads the held media and ends the drain.
+    if (Drain::LIVE != m_drain.load(std::memory_order_acquire))
+        return m_srt != nullptr;
+    if (SRTS_BROKEN != get_sock_state())
+        return false;
+    // libsrt signals no more readable media after the goodbye, only the broken
+    // socket, over and over.
+    remove_from_epoll();
+    set_eid(0);
+    m_drain_deadline_ms = sls_steady_ms() + m_latency + DRAIN_MARGIN_MS;
+    m_drain.store(Drain::DRAINING, std::memory_order_release);
+    spdlog::info("[{}] CSLSPublisher::drain_after_goodbye, stream={}, peer left, passing on held media.",
+                 fmt::ptr(this), m_map_data_key);
+    // The connection ended now, not when its media has played out.
+    on_close();
+    return true;
+}
+
+void CSLSPublisher::read_held_media()
+{
+    int ret = SLS_OK;
+    do
+    {
+        ret = handler_read_data();
+    } while (ret > 0);
+    if (ret < 0)
+    {
+        mark_invalid();
+        return;
+    }
+
+    const int held = count_held_packets();
+    const int64_t now_ms = sls_steady_ms();
+    if (held > 0 && now_ms < m_drain_deadline_ms && !m_drain_cut.load(std::memory_order_relaxed))
+        return;
+
+    m_ring_release_ms = now_ms + RING_TAIL_MS;
+    m_drain.store(Drain::DRAINED, std::memory_order_release);
+    spdlog::info("[{}] CSLSPublisher::read_held_media, stream={}, drained, dropped packets={:d}.", fmt::ptr(this),
+                 m_map_data_key, held);
+}
+
+int CSLSPublisher::count_held_packets()
+{
+    int held = 0;
+    int size = sizeof(held);
+    // Not broken any more means that libsrt has dropped the connection itself.
+    if (SRTS_BROKEN != get_sock_state() || 0 != m_srt->libsrt_getsockopt(SRTO_RCVDATA, "SRTO_RCVDATA", &held, &size))
+        held = 0;
+    m_held_packets.store(held, std::memory_order_relaxed);
+    return held;
+}
+
+bool CSLSPublisher::has_peer_left()
+{
+    std::lock_guard<std::mutex> stats_lock(m_srt_stats_mutex);
+    return m_srt == nullptr || SRTS_CONNECTED != m_srt->libsrt_getsockstate();
+}
+
+bool CSLSPublisher::hand_over_stream()
+{
+    Drain expected = Drain::DRAINED;
+    return m_drain.compare_exchange_strong(expected, Drain::HANDED_OVER, std::memory_order_acq_rel);
+}
+
+void CSLSPublisher::cut_drain()
+{
+    m_drain_cut.store(true, std::memory_order_relaxed);
 }
 
 void CSLSPublisher::try_spawn_dynamic_pusher()

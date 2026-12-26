@@ -544,13 +544,15 @@ int main(int argc, char *argv[])
                      return;
                  }
 
-                 // Disconnect the stream
+                 // Disconnect the stream in every generation: the publisher on
+                 // air can be from before a reload while another one already
+                 // waits under its name in the current generation.
                  std::string stream_name = req.get_param_value("stream");
                  for (const auto &generation : generations)
                  {
-                     ret = generation->disconnect_stream(stream_name);
-                     if (ret["status"] == "ok")
-                         break;
+                     json result = generation->disconnect_stream(stream_name);
+                     if (ret.empty() || result["status"] == "ok")
+                         ret = result;
                  }
 
                  if (ret["status"] == "error")

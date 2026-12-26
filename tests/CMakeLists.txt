@@ -38,6 +38,11 @@ target_link_libraries(sls_dualstack_tests PRIVATE sls_core doctest srt)
 add_test(NAME dualstack_publisher COMMAND sls_dualstack_tests)
 set_tests_properties(dualstack_publisher PROPERTIES TIMEOUT 60)
 
+add_executable(sls_goodbye_tests test_main.cpp test_publisher_goodbye.cpp)
+target_link_libraries(sls_goodbye_tests PRIVATE sls_core doctest srt)
+add_test(NAME publisher_goodbye COMMAND sls_goodbye_tests)
+set_tests_properties(publisher_goodbye PROPERTIES TIMEOUT 120)
+
 # SRT caller driven by the e2e scripts: readers sharing one UDP port, and
 # handshake floods. Test tooling only; never installed.
 add_executable(sls_e2e_reader e2e/sls_e2e_reader.cpp)

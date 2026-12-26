@@ -149,11 +149,16 @@ public:
     int get_state(int64_t cur_time_microsec = 0);
     int get_sock_state();
     char *get_role_name();
-    // Creation timestamp (ms), stamped once at construction and never updated.
-    // Used to reap roles that sit un-adopted in the worker handoff list.
-    int64_t get_stat_start_time()
+    // Since when (ms) a worker could adopt this role: its creation, unless its
+    // listener held it back and handed it over later. Used to reap roles that
+    // sit un-adopted in the worker handoff list.
+    int64_t get_handoff_time() const
     {
-        return m_stat_start_time;
+        return m_handoff_time > 0 ? m_handoff_time : m_stat_start_time;
+    }
+    void set_handoff_time(int64_t now_ms)
+    {
+        m_handoff_time = now_ms;
     }
 
     // Ask the owning worker to tear this role down on its next state check.
@@ -208,6 +213,24 @@ public:
         return false;
     }
 
+    // Asked by the owning worker once the peer may be gone. True while the role
+    // still has received media to pass on, so it must not be torn down yet.
+    // Only a publisher drains.
+    virtual bool drain_after_goodbye()
+    {
+        return false;
+    }
+
+    // How many packets a role whose peer has left still holds for its viewers.
+    // Any thread.
+    virtual int held_packets() const
+    {
+        return 0;
+    }
+    // Asks the owner of a role whose peer has left to drop those that are not
+    // due yet. Any thread.
+    virtual void cut_drain() {}
+
     void set_conf(sls_conf_base_t *conf);
     void set_map_data(const char *map_key, CSLSMapData *map_data);
 
@@ -255,6 +278,8 @@ public:
     // listener callback can reject its repeats at the next handshake.
     void set_auth_reject_cache(std::shared_ptr<AuthRejectCache> cache);
     int on_connect();
+    // Posts the close hook, once: at the goodbye for a role that drains, at
+    // teardown otherwise.
     int on_close();
     // Push destinations harvested from the publish-auth webhook response.
     // Populated by check_http_passed; consumed by the listener handler to
@@ -372,6 +397,7 @@ protected:
     inline static std::atomic<uint64_t> s_next_connection_id{1};
     const uint64_t m_connection_id = s_next_connection_id.fetch_add(1, std::memory_order_relaxed);
     int64_t m_stat_start_time;
+    int64_t m_handoff_time = 0;
     int64_t m_invalid_begin_tm;     //
     void sample_bitrate(int bytes, int64_t now_ms);
     int64_t m_stat_bitrate_last_tm;
@@ -531,6 +557,7 @@ protected:
     // timeouts, so a hung or trickling backend cannot hold a role open.
     std::atomic<int64_t> m_http_auth_deadline_ms{0};
     bool m_public_admission = false;
+    bool m_close_posted = false;
 
     // Bitrate limiting
     CSLSBitrateLimit *m_bitrate_limiter;

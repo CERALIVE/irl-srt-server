@@ -211,11 +211,15 @@ TEST_CASE("media that never comes due cannot keep a departed publisher")
 {
     Relay relay;
     const SRTSOCKET a = relay.publisher(200);
-    REQUIRE(Relay::send(a, 'a', 40, std::chrono::seconds(60)));
+    // Media that arrived ends the probation for silent publishers, which would
+    // otherwise close this one.
+    REQUIRE(Relay::send(a, 'a', 10));
+    REQUIRE(relay.until([&] { return relay.packets == 10; }));
+    REQUIRE(Relay::send(a, 'b', 40, std::chrono::seconds(60)));
     relay.goodbye(a);
 
     CHECK(relay.until([&] { return relay.empty(); }, std::chrono::seconds(4)));
-    CHECK(relay.received.empty());
+    CHECK(relay.received == numbered('a', 10));
 }
 
 TEST_CASE("a live publisher is not replaced")

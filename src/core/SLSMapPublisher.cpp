@@ -23,6 +23,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <algorithm>
 #include "spdlog/spdlog.h"
 
 #include "SLSMapPublisher.hpp"
@@ -176,10 +177,48 @@ int CSLSMapPublisher::remove(CSLSRole *role)
     return ret;
 }
 
+void CSLSMapPublisher::add_waiting(const std::string &app_streamname, std::shared_ptr<CSLSRole> role)
+{
+    CSLSLock lock(&m_rwclock, true);
+    m_map_waiting.emplace(app_streamname, std::move(role));
+}
+
+void CSLSMapPublisher::remove_waiting(const std::string &app_streamname, const CSLSRole *role)
+{
+    CSLSLock lock(&m_rwclock, true);
+    const auto waiting = m_map_waiting.equal_range(app_streamname);
+    const auto it =
+        std::find_if(waiting.first, waiting.second, [role](const auto &entry) { return entry.second.get() == role; });
+    if (it != waiting.second)
+        m_map_waiting.erase(it);
+}
+
+bool CSLSMapPublisher::request_kick(const std::string &app_streamname)
+{
+    // One lock for both: a waiting role becomes the owner before it leaves the
+    // waiting ones, so it is always in at least one of them.
+    CSLSLock lock(&m_rwclock, false);
+    bool found = false;
+    const auto owner = m_map_push_2_publisher.find(app_streamname);
+    if (owner != m_map_push_2_publisher.end() && owner->second)
+    {
+        owner->second->request_kick();
+        found = true;
+    }
+    const auto waiting = m_map_waiting.equal_range(app_streamname);
+    for (auto it = waiting.first; it != waiting.second; ++it)
+    {
+        it->second->request_kick();
+        found = true;
+    }
+    return found;
+}
+
 void CSLSMapPublisher::clear()
 {
     CSLSLock lock(&m_rwclock, true);
     spdlog::debug("[{}] CSLSMapPublisher::clear", fmt::ptr(this));
+    m_map_waiting.clear();
     m_map_push_2_publisher.clear();
     m_map_live_2_uplive.clear();
     m_map_uplive_2_conf.clear();

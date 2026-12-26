@@ -210,7 +210,7 @@ because none of them corresponds to a single legacy commit.
 | C5 | `acfb5e5` | `style(core): drop stray blank lines flagged by the clang-format gate` | `src/core/SLSRole.hpp`, `src/core/SLSRoleList.cpp` | style | style-only (whitespace) |
 | C6 | `3c88a1c` | `style(core): join the prune_locked lambda brace for clang-format 14` | `src/core/SLSPlayerRegistry.cpp` | style | style-only (whitespace) |
 | C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
-| C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp` | fix(core) | fork-only |
+| C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp` | fix(core) | fork-only |
 
 Row count: 8.
 
@@ -228,9 +228,15 @@ Row count: 8.
   connected, and then takes over the ring, so its first packets reach the
   viewers too. It waits no longer than its own latency plus 500 ms. Takeover
   of a publisher that is still connected is unchanged. `on_close` is still sent
-  at the goodbye: the platform admits a same-key reconnect by it. What is not
-  recovered is media behind a packet that never arrived, because libsrt skips
-  such a gap only while the connection is up. Pullers do not drain.
+  at the goodbye, also by a publisher that leaves while it waits: the platform
+  admits a same-key reconnect by it. Four publishers per stream may wait, which
+  bounds what one key can hold. `/disconnect` ends the waiting ones too; one
+  whose `on_connect` verdict is open is ended when the verdict arrives, so the
+  backend still gets its `on_close`. What is not recovered is media behind a
+  packet that never arrived, because libsrt skips such a gap only while the
+  connection is up, and media that libsrt itself drops: it frees a departed
+  connection after 60 cleanup passes, and every closed socket in the process
+  triggers one. Pullers do not drain.
   `tests/test_publisher_goodbye.cpp` covers it over real SRT sockets.
 
 - **C1 `29a1299`.** The A5/A6 ports carried the first-data probation window but
@@ -343,14 +349,14 @@ C, D and E, restricted to `src/`, is the same forty-two:
 | `src/core/SLSListener.hpp` | A5, C8, E3, E12 |
 | `src/core/SLSListenerAuth.cpp` | E3, E6 |
 | `src/core/SLSListenerConfig.cpp` | E3, E12 |
-| `src/core/SLSListenerCore.cpp` | A5, E3 |
+| `src/core/SLSListenerCore.cpp` | A5, C8, E3 |
 | `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, E1, E3, E5, E6 |
 | `src/core/SLSLog.cpp` | E5, E6 |
 | `src/core/SLSLog.hpp` | E6 |
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
-| `src/core/SLSManager.cpp` | C7, E1, E2, E3, E4, E5, E6, E9 |
+| `src/core/SLSManager.cpp` | C7, C8, E1, E2, E3, E4, E5, E6, E9 |
 | `src/core/SLSManager.hpp` | E1, E2, E4, E9 |
 | `src/core/SLSMapData.cpp` | C8 |
 | `src/core/SLSMapData.hpp` | C8 |

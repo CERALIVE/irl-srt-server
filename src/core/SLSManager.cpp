@@ -597,25 +597,21 @@ json CSLSManager::disconnect_stream(std::string streamName)
     // Iterate through all servers to find and disconnect the stream
     for (int i = 0; i < m_server_count; i++)
     {
-        CSLSMapPublisher *publisher_map = &m_map_publisher[i];
-        std::shared_ptr<CSLSRole> publisher_role = publisher_map->get_publisher(streamName);
-
-        if (publisher_role != NULL)
+        // Ask the owning worker to tear the publisher down on its next
+        // get_state() tick. Calling close() on the role directly from the HTTP
+        // control thread would delete m_srt while the worker thread is still
+        // dereferencing it on the data path — a UAF reachable from the admin
+        // /disconnect endpoint. request_kick() only flips an atomic flag, so it
+        // is safe across threads, and the actual invalid_srt()/map cleanup
+        // happens on the socket owner exactly as it does for publisher
+        // takeover. A publisher that waits to follow this one is asked too, or
+        // it would put the stream back on air a moment later.
+        if (m_map_publisher[i].request_kick(streamName))
         {
             found = true;
-
-            // Ask the owning worker to tear the publisher down on its next
-            // get_state() tick. Calling publisher_role->close() directly from
-            // the HTTP control thread would delete m_srt while the worker
-            // thread is still dereferencing it on the data path — a UAF
-            // reachable from the admin /disconnect endpoint. request_kick()
-            // only flips an atomic flag, so it is safe across threads, and
-            // the actual invalid_srt()/map cleanup happens on the socket
-            // owner exactly as it does for publisher takeover.
             SLS_SECURITY_LOG(SLSSecurityEvent::ADMIN_DISCONNECT, info,
                              "[{}] CSLSManager::disconnect_stream, kicking publisher for stream '{}'.", fmt::ptr(this),
                              streamName);
-            publisher_role->request_kick();
 
             // The players will be disconnected automatically when the publisher closes
             // as they won't be able to read data anymore

@@ -57,12 +57,13 @@ Compare fresh reads from the same connection. Establish a new baseline on reconn
 
 SRT holds received media for the negotiated latency before a viewer may have it. After a publisher disconnects, the server passes that media on at the normal pace and then drops the stream.
 
-- `on_close` is sent when the publisher disconnects, not when its media has played out.
+- `on_close` is sent when the publisher disconnects, not when its media has played out. This also holds for a publisher that disconnects while it still waits for the previous one.
 - Until then the publisher stays in `/stats` under its `connectionId`, with its transport fields at zero.
 - This ends at the latest one second after the latency window. Media that is still not due by then is dropped.
 - A new publisher for the same stream is accepted at once and stays connected. It appears in `/stats` when the old one is done. Viewers keep their connection and read on without a gap in the data.
 - If the new publisher uses a shorter latency, it does not wait for the old one. The rest of the old media is dropped 500 ms after its own first media can be due.
-- `POST /disconnect` still ends the stream immediately.
+- At most four publishers of one stream can wait on a port at a time. One that disconnected again keeps its place until its media has played out. Further publishers are refused until a place is free.
+- `POST /disconnect` still ends the stream immediately, together with every publisher that waits for it.
 
 A publisher that is still connected keeps its stream as before.
 

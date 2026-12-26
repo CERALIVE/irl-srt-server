@@ -1,7 +1,9 @@
 #include "doctest.h"
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -9,7 +11,9 @@
 
 #include "httplib.h"
 
+#include "AsyncHttpClient.hpp"
 #include "SLSGroup.hpp"
+#include "SLSManager.hpp"
 #include "publisher_path.hpp"
 
 // What a publisher leaves behind when it says goodbye, over real SRT sockets.
@@ -28,6 +32,99 @@ std::string numbered(char sender, int count)
         media += sender + std::to_string(i) + " ";
     return media;
 }
+
+// Runs `step` until `done` holds.
+bool step_until(const std::function<void()> &step, const std::function<bool()> &done, std::chrono::milliseconds limit)
+{
+    const auto deadline = Clock::now() + limit;
+    while (!done())
+    {
+        if (Clock::now() >= deadline)
+            return false;
+        step();
+    }
+    return true;
+}
+
+// Whether the server has confirmed everything `caller` sent.
+bool all_confirmed(SRTSOCKET caller)
+{
+    int unconfirmed = 0;
+    int size = sizeof(unconfirmed);
+    return srt_getsockflag(caller, SRTO_SNDDATA, &unconfirmed, &size) == 0 && unconfirmed == 0;
+}
+
+// The webhook backend of a server: records every event.
+class Backend
+{
+public:
+    // `single_session` refuses a publisher as long as another one has not closed.
+    explicit Backend(bool single_session = false)
+    {
+        m_server.Post("/hook",
+                      [this, single_session](const httplib::Request &request, httplib::Response &response)
+                      {
+                          const std::string event = request.get_param_value("on_event");
+                          std::shared_future<void> verdict;
+                          {
+                              const std::lock_guard<std::mutex> lock(m_mutex);
+                              m_events.push_back(event);
+                              m_open += event == "on_connect" ? 1 : -1;
+                              if (single_session && m_open > 1)
+                                  response.status = 409;
+                              if (event == "on_connect")
+                                  verdict = m_verdict;
+                          }
+                          if (verdict.valid())
+                              verdict.wait_for(std::chrono::seconds(4));
+                          response.set_content("OK", "text/plain");
+                      });
+        m_port = m_server.bind_to_any_port("127.0.0.1");
+        REQUIRE(m_port > 0);
+        m_thread = std::thread([this] { m_server.listen_after_bind(); });
+    }
+
+    ~Backend()
+    {
+        m_server.stop();
+        m_thread.join();
+    }
+
+    std::string directive() const
+    {
+        return " on_event_url http://127.0.0.1:" + std::to_string(m_port) + "/hook;\n";
+    }
+
+    std::vector<std::string> events()
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        return m_events;
+    }
+
+    std::ptrdiff_t connects()
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        return std::count(m_events.begin(), m_events.end(), "on_connect");
+    }
+
+    // Answers later publishers only once `verdict` is ready.
+    void hold(std::shared_future<void> verdict)
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        m_verdict = std::move(verdict);
+    }
+
+private:
+    httplib::Server m_server;
+    std::thread m_thread;
+    int m_port = 0;
+    std::mutex m_mutex;
+    std::vector<std::string> m_events;
+    int m_open = 0;
+    std::shared_future<void> m_verdict;
+};
+
+using Events = std::vector<std::string>;
 
 // The listener runs on a worker driven by the test, every publisher on a second
 // worker thread, and the test reads the stream's ring the way a player does.
@@ -84,20 +181,18 @@ struct Relay
     // Runs the listener's worker until `done` holds.
     bool until(const std::function<bool()> &done, std::chrono::milliseconds limit = std::chrono::seconds(8))
     {
-        const auto deadline = Clock::now() + limit;
-        while (!done())
-        {
-            if (Clock::now() >= deadline)
-                return false;
-            front.handler();
-            read();
-        }
-        return true;
+        return step_until(
+            [this]
+            {
+                front.handler();
+                read();
+            },
+            done, limit);
     }
 
-    SRTSOCKET publisher(int latency_ms)
+    SRTSOCKET publisher(int latency_ms, const std::string &stream = "publish/live/fixture")
     {
-        callers.push_back(path.connect(AF_INET, latency_ms));
+        callers.push_back(path.connect(AF_INET, latency_ms, stream));
         return callers.back();
     }
 
@@ -130,17 +225,42 @@ struct Relay
     // everything that was sent.
     void goodbye(SRTSOCKET caller)
     {
-        REQUIRE(until(
-            [&]
-            {
-                int unconfirmed = 0;
-                int size = sizeof(unconfirmed);
-                return srt_getsockflag(caller, SRTO_SNDDATA, &unconfirmed, &size) == 0 && unconfirmed == 0;
-            }));
+        REQUIRE(until([&] { return all_confirmed(caller); }));
         REQUIRE(srt_close(caller) == 0);
     }
 
     bool empty() { return path.publishers.get_publishers().empty(); }
+};
+
+// A whole server on one worker, which the test drives.
+struct Server
+{
+    PublisherPath path;
+    CSLSManager manager;
+
+    explicit Server(const std::string &directives)
+    {
+        path.configure(" allow publish all;", false,
+                       " latency_min 100;\n latency_max 10000;\n idle_streams_timeout 30;\n" + directives, 0);
+        REQUIRE(manager.start() == SLS_OK);
+        REQUIRE(manager.is_single_thread());
+        manager.single_thread_handler(); // adopts the listener, so its events are not missed
+    }
+
+    ~Server()
+    {
+        manager.stop();
+    }
+
+    bool until(const std::function<bool()> &done, std::chrono::milliseconds limit = std::chrono::seconds(8))
+    {
+        return step_until([this] { manager.single_thread_handler(); }, done, limit);
+    }
+
+    bool on_air()
+    {
+        return !manager.generate_json_for_publisher("publish/live/fixture", 0).at("publishers").empty();
+    }
 };
 } // namespace
 
@@ -239,39 +359,107 @@ TEST_CASE("a live publisher is not replaced")
 
 TEST_CASE("the close hook is posted once, at the goodbye, so a gated replacement is authorized after it")
 {
-    std::mutex mutex;
-    std::vector<std::string> hooks;
-    httplib::Server backend;
-    backend.Post("/hook",
-                 [&](const httplib::Request &request, httplib::Response &response)
-                 {
-                     const std::lock_guard<std::mutex> lock(mutex);
-                     hooks.push_back(request.get_param_value("on_event"));
-                     response.set_content("OK", "text/plain");
-                 });
-    const int port = backend.bind_to_any_port("127.0.0.1");
-    REQUIRE(port > 0);
-    std::thread server([&] { backend.listen_after_bind(); });
-    const auto posted = [&]
-    {
-        const std::lock_guard<std::mutex> lock(mutex);
-        return hooks;
-    };
-    {
-        Relay relay(" on_event_url http://127.0.0.1:" + std::to_string(port) + "/hook;\n");
-        const SRTSOCKET a = relay.publisher(1500);
-        REQUIRE(Relay::send(a, 'a', 40));
-        relay.goodbye(a);
-        CHECK(relay.until([&] { return posted().size() == 2; }));
-        CHECK(relay.received.empty());
-        const SRTSOCKET b = relay.publisher(1500);
-        REQUIRE(Relay::send(b, 'b', 40));
+    Backend backend;
+    Relay relay(backend.directive());
+    const SRTSOCKET a = relay.publisher(1500);
+    REQUIRE(Relay::send(a, 'a', 40));
+    relay.goodbye(a);
+    CHECK(relay.until([&] { return backend.events().size() == 2; }));
+    CHECK(relay.received.empty());
+    const SRTSOCKET b = relay.publisher(1500);
+    REQUIRE(Relay::send(b, 'b', 40));
 
-        CHECK(relay.until([&] { return relay.packets >= 80; }));
-        CHECK(relay.received == numbered('a', 40) + numbered('b', 40));
-        CHECK(srt_getsockstate(b) == SRTS_CONNECTED);
-        CHECK(posted() == std::vector<std::string>{"on_connect", "on_close", "on_connect"});
+    CHECK(relay.until([&] { return relay.packets >= 80; }));
+    CHECK(relay.received == numbered('a', 40) + numbered('b', 40));
+    CHECK(srt_getsockstate(b) == SRTS_CONNECTED);
+    CHECK(backend.events() == Events{"on_connect", "on_close", "on_connect"});
+}
+
+TEST_CASE("the close hook of a replacement that leaves while it waits does not wait either")
+{
+    Backend backend(true); // so a late close hook locks the next publisher out
+    Relay relay(backend.directive());
+    for (const char sender : {'a', 'b'})
+    {
+        const size_t before = backend.events().size();
+        const SRTSOCKET caller = relay.publisher(3000);
+        REQUIRE(Relay::send(caller, sender, 40));
+        relay.goodbye(caller);
+        REQUIRE(relay.until([&] { return backend.events().size() == before + 2; }));
     }
-    backend.stop();
-    server.join();
+    CHECK(relay.received.empty()); // the first one still plays out
+    const SRTSOCKET c = relay.publisher(3000);
+    CHECK(Relay::send(c, 'c', 40));
+
+    CHECK(relay.until([&] { return relay.packets >= 120; }));
+    CHECK(relay.received == numbered('a', 40) + numbered('b', 40) + numbered('c', 40));
+    CHECK(srt_getsockstate(c) == SRTS_CONNECTED);
+    CHECK(backend.events() == Events{"on_connect", "on_close", "on_connect", "on_close", "on_connect"});
+}
+
+TEST_CASE("one stream may not queue publishers without limit")
+{
+    Backend backend;
+    Relay relay(backend.directive());
+    std::string media;
+    // The first plays out, the other four take every place its stream has.
+    for (const char sender : {'a', 'b', 'c', 'd', 'e'})
+    {
+        const std::ptrdiff_t before = backend.connects();
+        const SRTSOCKET caller = relay.publisher(3000);
+        REQUIRE(Relay::send(caller, sender, 5));
+        REQUIRE(relay.until([&] { return backend.connects() == before + 1; }));
+        relay.goodbye(caller);
+        media += numbered(sender, 5);
+    }
+    const SRTSOCKET refused = relay.publisher(3000);
+    Relay::send(refused, 'f', 5);
+    relay.publisher(200, "publish/live/other");
+    CHECK(relay.until([&] { return relay.path.publishers.get_publisher("publish/live/other") != nullptr; }));
+    REQUIRE(relay.received.empty());
+
+    CHECK(relay.until([&] { return relay.path.publishers.get_publisher(relay.key) == nullptr; }));
+    CHECK(relay.received == media);
+    CHECK(backend.connects() == 6); // five and the other stream
+}
+
+TEST_CASE("/disconnect also ends the publisher that waits behind one that said goodbye")
+{
+    bool authorized = false;
+    SUBCASE("once it is authorized")
+    {
+        authorized = true;
+    }
+    SUBCASE("while the backend still decides about it") {}
+    Backend backend;
+    Server server(backend.directive());
+    const SRTSOCKET a = server.path.connect(AF_INET, 3000);
+    REQUIRE(Relay::send(a, 'a', 40));
+    REQUIRE(server.until([&] { return server.on_air() && all_confirmed(a); }));
+    REQUIRE(srt_close(a) == 0);
+    REQUIRE(server.until([&] { return backend.events().size() == 2; }));
+    std::promise<void> verdict;
+    if (!authorized)
+        backend.hold(verdict.get_future().share());
+    const SRTSOCKET b = server.path.connect(AF_INET, 3000);
+    REQUIRE(Relay::send(b, 'b', 40));
+    REQUIRE(server.until([&] { return backend.events().size() == 3; }));
+    if (authorized)
+    {
+        const AsyncHttpClient &client = AsyncHttpClient::instance();
+        REQUIRE(server.until([&] { return client.get_tasks_queued() + client.get_tasks_running() == 0; }));
+        server.manager.single_thread_handler(); // reads the verdict
+    }
+    REQUIRE(server.on_air()); // the first one, still playing out
+
+    CHECK(server.manager.disconnect_stream("publish/live/fixture").at("status") == "ok");
+    if (!authorized)
+        verdict.set_value();
+    // Long before the first one would have played out.
+    CHECK(server.until([&] { return backend.events().size() == 4 && !server.on_air(); },
+                       std::chrono::milliseconds(1500)));
+    CHECK(backend.events() == Events{"on_connect", "on_close", "on_connect", "on_close"});
+    CHECK(server.until([&] { return srt_getsockstate(b) != SRTS_CONNECTED; }));
+    CHECK_FALSE(server.on_air());
+    srt_close(b);
 }

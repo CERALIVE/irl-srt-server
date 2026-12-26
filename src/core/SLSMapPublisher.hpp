@@ -46,6 +46,14 @@ public:
     int remove(CSLSRole *role);
     void clear();
 
+    // A publisher its listener still holds back. It does not own the name yet,
+    // but request_kick() has to reach it.
+    void add_waiting(const std::string &app_streamname, std::shared_ptr<CSLSRole> role);
+    void remove_waiting(const std::string &app_streamname, const CSLSRole *role);
+    // Asks the owner of the name and everyone waiting for it to end. False if
+    // there is nobody. Any thread.
+    bool request_kick(const std::string &app_streamname);
+
     std::string get_uplive(std::string key_app);
     sls_conf_base_t *get_ca(std::string key_app);
 
@@ -62,6 +70,7 @@ private:
     std::map<std::string, std::string> m_map_live_2_uplive;                  // 'hostname/live':'hostname/uplive'
     std::map<std::string, sls_conf_base_t *> m_map_uplive_2_conf;            // 'hostname/uplive':sls_app_conf_t
     std::map<std::string, std::shared_ptr<CSLSRole>> m_map_push_2_publisher; // 'hostname/uplive/steam_name':publisher'
+    std::multimap<std::string, std::shared_ptr<CSLSRole>> m_map_waiting;     // the same names, not published yet
 
     CSLSRWLock m_rwclock;
 };

@@ -32,6 +32,7 @@ struct PublisherPath
     int poll = -1;
     std::string config_path;
     bool configured = false;
+    int port = 0;
 
     ~PublisherPath()
     {
@@ -51,7 +52,8 @@ struct PublisherPath
         srt_cleanup();
     }
 
-    void open(const std::string &rules, bool bonded = false, const std::string &directives = "")
+    // Loads a configuration with one publisher listener on a free port.
+    void configure(const std::string &rules, bool bonded, const std::string &directives, int worker_threads)
     {
         REQUIRE(initialize_logger() == SLS_OK);
         REQUIRE(srt_startup() == 0);
@@ -66,16 +68,16 @@ struct PublisherPath
         REQUIRE(::bind(reservation, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
         socklen_t size = sizeof(address);
         REQUIRE(::getsockname(reservation, reinterpret_cast<sockaddr *>(&address), &size) == 0);
-        const int port = ntohs(address.sin6_port);
+        port = ntohs(address.sin6_port);
         ::close(reservation);
 
         const std::string directive = bonded ? " listen_publisher_srtla " : " listen_publisher ";
-        const std::string conf = "srt {\n worker_threads 1;\n server {\n" + directive + std::to_string(port) +
+        const std::string conf = "srt {\n worker_threads " + std::to_string(worker_threads) +
+                                 ";\n worker_connections 16;\n server {\n" + directive + std::to_string(port) +
                                  ";\n"
                                  " backlog 16;\n domain_player play;\n domain_publisher publish;\n" +
-                                 directives +
-                                 " app {\n app_player live;\n app_publisher live;\n" +
-                                 rules + "\n }\n }\n}\n";
+                                 directives + " app {\n app_player live;\n app_publisher live;\n" + rules +
+                                 "\n }\n }\n}\n";
         char path[] = "dualstack-publisher-XXXXXX";
         const int fd = mkstemp(path);
         REQUIRE(fd >= 0);
@@ -85,6 +87,11 @@ struct PublisherPath
         REQUIRE(written == static_cast<ssize_t>(conf.size()));
         REQUIRE(sls_conf_open(config_path.c_str()) == SLS_OK);
         configured = true;
+    }
+
+    void open(const std::string &rules, bool bonded = false, const std::string &directives = "")
+    {
+        configure(rules, bonded, directives, 1);
         auto *root = reinterpret_cast<sls_conf_srt_t *>(sls_conf_get_root_conf());
         REQUIRE(root != nullptr);
         REQUIRE(root->child != nullptr);
@@ -115,7 +122,7 @@ struct PublisherPath
         REQUIRE(srt_epoll_add_usock(poll, listener->get_fd(), &events) == 0);
     }
 
-    SRTSOCKET connect(int family, int latency_ms = 0)
+    SRTSOCKET connect(int family, int latency_ms = 0, const std::string &stream = "publish/live/fixture")
     {
         const SRTSOCKET caller = srt_create_socket();
         REQUIRE(caller != SRT_INVALID_SOCK);
@@ -125,18 +132,15 @@ struct PublisherPath
         REQUIRE(srt_setsockflag(caller, SRTO_SENDER, &sender, sizeof(sender)) == 0);
         if (latency_ms > 0)
             REQUIRE(srt_setsockflag(caller, SRTO_LATENCY, &latency_ms, sizeof(latency_ms)) == 0);
-        const std::string stream = "publish/live/fixture";
         REQUIRE(srt_setsockflag(caller, SRTO_STREAMID, stream.data(), stream.size()) == 0);
-        sockaddr_in6 bound{};
-        int length = sizeof(bound);
-        REQUIRE(srt_getsockname(listener->get_fd(), reinterpret_cast<sockaddr *>(&bound), &length) == 0);
+        int length = 0;
         sockaddr_storage target{};
         if (family == AF_INET6)
         {
             auto *v6 = reinterpret_cast<sockaddr_in6 *>(&target);
             v6->sin6_family = AF_INET6;
             v6->sin6_addr = in6addr_loopback;
-            v6->sin6_port = bound.sin6_port;
+            v6->sin6_port = htons(static_cast<uint16_t>(port));
             length = sizeof(*v6);
         }
         else
@@ -144,7 +148,7 @@ struct PublisherPath
             auto *v4 = reinterpret_cast<sockaddr_in *>(&target);
             v4->sin_family = AF_INET;
             v4->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            v4->sin_port = bound.sin6_port;
+            v4->sin_port = htons(static_cast<uint16_t>(port));
             length = sizeof(*v4);
         }
         // The SRT handshake succeeds before application ACL handling. A

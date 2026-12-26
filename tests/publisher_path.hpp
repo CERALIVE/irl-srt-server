@@ -18,8 +18,8 @@
 #include "SLSMapData.hpp"
 #include "SLSMapRelay.hpp"
 
-// A real publisher listener on an ephemeral loopback port, with the maps a
-// manager would give it.
+// A real listener, for publishers unless told otherwise, on an ephemeral
+// loopback port, with the maps a manager would give it.
 struct PublisherPath
 {
     CSLSMapData data;
@@ -107,7 +107,7 @@ struct PublisherPath
         configured = true;
     }
 
-    void open(const std::string &rules, bool bonded = false, const std::string &directives = "")
+    void open(const std::string &rules, bool bonded = false, const std::string &directives = "", bool publisher = true)
     {
         configure(rules, bonded, directives, 1);
         auto *root = reinterpret_cast<sls_conf_srt_t *>(sls_conf_get_root_conf());
@@ -120,7 +120,7 @@ struct PublisherPath
         pending->set_map_puller(&pullers);
         pending->set_map_pusher(&pushers);
         pending->set_map_data("publish/live", &data);
-        pending->set_listener_type(true);
+        pending->set_listener_type(publisher);
         if (bonded)
             pending->set_srtla_mode(true);
         pending->set_port_override(port);

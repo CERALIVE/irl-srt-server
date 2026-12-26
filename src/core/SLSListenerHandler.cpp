@@ -151,6 +151,8 @@ int CSLSListener::handler()
     fd_client = m_srt->libsrt_accept();
     if (fd_client < 0)
     {
+        if (CSLSSrt::libsrt_lasterror() == SRT_EASYNCRCV)
+            return client_count; // the caller this was about is gone or already accepted
         spdlog::error("[{}] CSLSListener::handler, srt_accept failed, fd={:d}.", fmt::ptr(this), get_fd());
         CSLSSrt::libsrt_neterrno();
         return client_count;

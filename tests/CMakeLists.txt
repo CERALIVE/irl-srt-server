@@ -43,6 +43,11 @@ target_link_libraries(sls_goodbye_tests PRIVATE sls_core doctest srt)
 add_test(NAME publisher_goodbye COMMAND sls_goodbye_tests)
 set_tests_properties(publisher_goodbye PROPERTIES TIMEOUT 120)
 
+add_executable(sls_worker_wait_tests test_main.cpp test_worker_never_waits.cpp)
+target_link_libraries(sls_worker_wait_tests PRIVATE sls_core doctest srt)
+add_test(NAME worker_never_waits COMMAND sls_worker_wait_tests)
+set_tests_properties(worker_never_waits PROPERTIES TIMEOUT 60)
+
 # SRT caller driven by the e2e scripts: readers sharing one UDP port, and
 # handshake floods. Test tooling only; never installed.
 add_executable(sls_e2e_reader e2e/sls_e2e_reader.cpp)

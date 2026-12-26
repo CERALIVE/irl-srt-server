@@ -321,6 +321,19 @@ int CSLSSrt::libsrt_setup(int port, bool srtla_patches)
         return SLS_ERROR;
     }
 
+    // A worker serves many streams, so neither srt_accept() here nor a read on an
+    // accepted socket, which inherits this, may wait for a peer. libsrt can report
+    // a listener as ready with nobody in its queue: a caller that was accepted
+    // before its report was raised, or that left while it waited.
+    bool blocking = false;
+    status = srt_setsockopt(fd, SOL_SOCKET, SRTO_RCVSYN, &blocking, sizeof(blocking));
+    if (status < 0)
+    {
+        spdlog::error("[{}] CSLSSrt::libsrt_setup, srt_setsockopt SRTO_RCVSYN failure. err={}.", fmt::ptr(this),
+                      srt_getlasterror_str());
+        return SLS_ERROR;
+    }
+
     /* Set the socket's send or receive buffer sizes, if specified.
        If unspecified or setting fails, system default is used. */
     if (s->latency > 0)
@@ -450,6 +463,11 @@ int CSLSSrt::libsrt_accept()
     int new_sock = srt_accept(m_sc.fd, (struct sockaddr *)&scl, &sclen); // NULL, NULL);//(sockaddr*)&scl, &sclen);
     if (new_sock == SRT_INVALID_SOCK)
     {
+        if (libsrt_lasterror() == SRT_EASYNCRCV)
+        {
+            spdlog::debug("[{}] CSLSSrt::libsrt_accept, nobody waiting, sock={:d}.", fmt::ptr(this), m_sc.fd);
+            return SLS_ERROR;
+        }
         int err_no = libsrt_neterrno();
         spdlog::info("[{}] CSLSSrt::libsrt_accept failed, sock={:d}, error_no={:d}.", fmt::ptr(this), m_sc.fd, err_no);
         return SLS_ERROR;

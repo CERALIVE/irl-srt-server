@@ -141,8 +141,15 @@ public:
     // Gives the stream and its ring to one successor, once this role will not
     // write to the ring again. False until then.
     bool hand_over_stream();
-    // Stops waiting for held media that is not due yet.
-    void cut_drain();
+    void cut_drain() override;
+    int held_packets() const override
+    {
+        return m_drain_cut.load(std::memory_order_relaxed) ? 0 : m_held_packets.load(std::memory_order_relaxed);
+    }
+
+    // Asks libsrt how much a departed peer left behind. Only for the thread
+    // that owns the role.
+    int count_held_packets();
 
 private:
     // DRAINING: held media is still being read. DRAINED: the ring stays for a
@@ -158,6 +165,7 @@ private:
     };
     std::atomic<Drain> m_drain{Drain::LIVE};
     std::atomic<bool> m_drain_cut{false};
+    std::atomic<int> m_held_packets{0};
     int64_t m_drain_deadline_ms = 0;
     int64_t m_ring_release_ms = 0;
     void read_held_media();

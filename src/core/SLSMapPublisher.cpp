@@ -24,10 +24,19 @@
 #include <errno.h>
 #include <string.h>
 #include <algorithm>
+#include <deque>
+#include <iterator>
+#include <utility>
 #include "spdlog/spdlog.h"
 
 #include "SLSMapPublisher.hpp"
 #include "SLSLog.hpp"
+
+namespace
+{
+// As long as libsrt may keep the memory of a closed connection.
+constexpr int64_t HELD_MEDIA_PAUSE_MS = 2000;
+} // namespace
 
 /**
  * CSLSMapPublisher class implementation
@@ -214,11 +223,63 @@ bool CSLSMapPublisher::request_kick(const std::string &app_streamname)
     return found;
 }
 
+void CSLSMapPublisher::limit_held_packets(int64_t max_packets, int64_t now_ms)
+{
+    struct Stream
+    {
+        int64_t held = 0;
+        std::deque<std::pair<CSLSRole *, int>> sessions; // oldest first
+    };
+    std::map<std::string, Stream> streams;
+    int64_t total = 0;
+    const auto collect = [&](const auto &roles)
+    {
+        for (const auto &[name, role] : roles)
+        {
+            const int held = role ? role->held_packets() : 0;
+            if (held == 0)
+                continue;
+            Stream &stream = streams[name];
+            stream.sessions.emplace_back(role.get(), held);
+            stream.held += held;
+            total += held;
+        }
+    };
+    // Exclusive, so that two listeners do not both act on one excess.
+    CSLSLock lock(&m_rwclock, true);
+    collect(m_map_push_2_publisher);
+    collect(m_map_waiting);
+    for (auto it = m_map_paused_until.begin(); it != m_map_paused_until.end();)
+        it = it->second <= now_ms ? m_map_paused_until.erase(it) : std::next(it);
+    while (total > max_packets)
+    {
+        auto &[name, stream] = *std::max_element(
+            streams.begin(), streams.end(), [](const auto &a, const auto &b) { return a.second.held < b.second.held; });
+        const auto [role, held] = stream.sessions.front();
+        spdlog::info("[{}] CSLSMapPublisher::limit_held_packets, departed publishers hold {:d} packets, limit={:d}, "
+                     "dropping {:d} of stream={}.",
+                     fmt::ptr(this), total, max_packets, held, name);
+        role->cut_drain();
+        m_map_paused_until[name] = now_ms + HELD_MEDIA_PAUSE_MS;
+        stream.sessions.pop_front();
+        stream.held -= held;
+        total -= held;
+    }
+}
+
+bool CSLSMapPublisher::is_paused(const std::string &app_streamname, int64_t now_ms)
+{
+    CSLSLock lock(&m_rwclock, false);
+    const auto it = m_map_paused_until.find(app_streamname);
+    return it != m_map_paused_until.end() && now_ms < it->second;
+}
+
 void CSLSMapPublisher::clear()
 {
     CSLSLock lock(&m_rwclock, true);
     spdlog::debug("[{}] CSLSMapPublisher::clear", fmt::ptr(this));
     m_map_waiting.clear();
+    m_map_paused_until.clear();
     m_map_push_2_publisher.clear();
     m_map_live_2_uplive.clear();
     m_map_uplive_2_conf.clear();

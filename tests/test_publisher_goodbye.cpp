@@ -24,12 +24,12 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
-// "a0 a1 a2 ": the packets a sender numbered, in order.
+// "a0 a1 a2 ": the packets a sender numbered in one byte, in order.
 std::string numbered(char sender, int count)
 {
     std::string media;
     for (int i = 0; i < count; ++i)
-        media += sender + std::to_string(i) + " ";
+        media += sender + std::to_string(i % 256) + " ";
     return media;
 }
 
@@ -230,10 +230,10 @@ struct Relay
     }
 
     // A whole short session, until the backend has heard of its end.
-    void visit(Backend &backend, char sender, int count)
+    void visit(Backend &backend, char sender, int count, const std::string &stream = "publish/live/fixture")
     {
         const size_t before = backend.events().size();
-        const SRTSOCKET caller = publisher(3000);
+        const SRTSOCKET caller = publisher(3000, stream);
         REQUIRE(send(caller, sender, count));
         goodbye(caller);
         REQUIRE(until([&] { return backend.events().size() == before + 2; }));
@@ -456,6 +456,43 @@ TEST_CASE("a waiting publisher that is still connected is not pushed out by the 
           numbered('a', 5) + numbered('b', 5) + numbered('c', 5) + numbered('d', 5) + numbered('e', 5));
     CHECK(srt_getsockstate(e) == SRTS_CONNECTED);
     CHECK(backend.connects() == 5);
+}
+
+TEST_CASE("held media over the limit costs the stream that holds most its oldest sessions, and a short pause")
+{
+    Backend backend;
+    Relay relay(backend.directive() + " publisher_held_media_max_mb 1;\n"); // 699 packets
+    // One on air and one waiting have to go before the rest fits.
+    relay.visit(backend, 'a', 5);
+    relay.visit(backend, 'b', 400);
+    relay.visit(backend, 'c', 400);
+    const auto paused = [&] { return relay.path.publishers.is_paused("publish/live/fixture", sls_steady_ms()); };
+    REQUIRE(relay.until(paused));
+    relay.publisher(3000); // refused before the backend is asked
+    relay.publisher(3000, "publish/live/other");
+    CHECK(relay.until([&] { return relay.path.publishers.get_publisher("publish/live/other") != nullptr; }));
+    CHECK(backend.connects() == 4);
+
+    CHECK(relay.until([&] { return !paused(); }));
+    const SRTSOCKET d = relay.publisher(3000);
+    CHECK(relay.until([&] { return backend.connects() == 5; }));
+    CHECK(srt_getsockstate(d) == SRTS_CONNECTED);
+    CHECK(relay.until([&] { return relay.packets >= 400; }));
+    CHECK(relay.received == numbered('c', 400));
+}
+
+TEST_CASE("a flood under one name does not cost another stream its end")
+{
+    Backend backend;
+    Relay relay(backend.directive() + " publisher_held_media_max_mb 1;\n");
+    relay.visit(backend, 'a', 200);
+    relay.visit(backend, 'x', 300, "publish/live/other");
+    relay.visit(backend, 'y', 400, "publish/live/other");
+    REQUIRE(relay.until([&] { return relay.path.publishers.is_paused("publish/live/other", sls_steady_ms()); }));
+    REQUIRE(relay.received.empty());
+
+    CHECK(relay.until([&] { return relay.packets >= 200; }));
+    CHECK(relay.received == numbered('a', 200));
 }
 
 TEST_CASE("/disconnect also ends the publisher that waits behind one that said goodbye")

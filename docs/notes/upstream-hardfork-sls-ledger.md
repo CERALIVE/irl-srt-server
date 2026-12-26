@@ -210,7 +210,7 @@ because none of them corresponds to a single legacy commit.
 | C5 | `acfb5e5` | `style(core): drop stray blank lines flagged by the clang-format gate` | `src/core/SLSRole.hpp`, `src/core/SLSRoleList.cpp` | style | style-only (whitespace) |
 | C6 | `3c88a1c` | `style(core): join the prune_locked lambda brace for clang-format 14` | `src/core/SLSPlayerRegistry.cpp` | style | style-only (whitespace) |
 | C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
-| C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
+| C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 
 Row count: 8.
 
@@ -229,9 +229,14 @@ Row count: 8.
   viewers too. It waits no longer than its own latency plus 500 ms. Takeover
   of a publisher that is still connected is unchanged. `on_close` is still sent
   at the goodbye, also by a publisher that leaves while it waits: the platform
-  admits a same-key reconnect by it. Four publishers per stream may wait, which
-  bounds what one key can hold; the next one takes the place of the oldest,
-  which has always left by then. The handoff list's 5 s limit counts from the
+  admits a same-key reconnect by it. Four publishers per stream may wait; the
+  next one takes the place of the oldest, which has always left by then. What
+  bounds the memory is `publisher_held_media_max_mb`: each departed publisher
+  can hold a full receive buffer, 48 MB, so the listener's tick adds up what
+  libsrt still holds for all of them, on air and waiting, and over the limit
+  drops the oldest session of the stream that holds most. That stream gets no
+  new publisher for two seconds, because libsrt frees a closed connection that
+  late and a flood would fill memory faster. The handoff list's 5 s limit counts from the
   handover, not from the connect, or it would drop whoever waited longer.
   `/disconnect` ends the waiting ones too, in every `server` block and every
   live generation, because one may only wait where another is on air. One whose
@@ -338,9 +343,9 @@ Section E merged in PR #28 at `b6b1ad87f8d7354cb60e06d22fc7d43240f558a2`. The
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists forty-two files. The union of the `Port @ main`
+lists forty-three files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same forty-two:
+C, D and E, restricted to `src/`, is the same forty-three:
 
 | File | Recorded by |
 |------|-------------|
@@ -353,7 +358,7 @@ C, D and E, restricted to `src/`, is the same forty-two:
 | `src/core/SLSGroup.hpp` | C7, E4, E11 |
 | `src/core/SLSListener.hpp` | A5, C8, E3, E12 |
 | `src/core/SLSListenerAuth.cpp` | E3, E6 |
-| `src/core/SLSListenerConfig.cpp` | E3, E12 |
+| `src/core/SLSListenerConfig.cpp` | C8, E3, E12 |
 | `src/core/SLSListenerCore.cpp` | A5, C8, E3 |
 | `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, E1, E3, E5, E6 |
 | `src/core/SLSLog.cpp` | E5, E6 |
@@ -384,6 +389,7 @@ C, D and E, restricted to `src/`, is the same forty-two:
 | `src/core/common.cpp` | D2, E11 |
 | `src/core/conf.cpp` | D2, E8 |
 | `src/core/conf.hpp` | D2, E8 |
+| `src/core/constants.hpp` | C8 |
 | `src/core/sls_idle.hpp` | C1 |
 | `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |
 

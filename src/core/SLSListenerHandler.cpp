@@ -819,6 +819,16 @@ int CSLSListener::handler()
         delete srt;
         return client_count;
     }
+    if (m_map_publisher->is_paused(key_stream_name, sls_steady_ms()))
+    {
+        SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
+                        "[connection:{}] deferred publisher accept: stream='{}' just lost media to the limit for "
+                        "departed publishers, refusing another.",
+                        session_id, key_stream_name);
+        srt->libsrt_close();
+        delete srt;
+        return client_count;
+    }
     size_t queued = 0;
     bool contested = false;
     auto oldest = m_pending_publisher_connections.end();
@@ -1464,6 +1474,7 @@ void CSLSListener::on_worker_tick()
     // any connections held open waiting on those results.
     drain_player_key_validations();
     drive_pending_publisher_connections();
+    m_map_publisher->limit_held_packets(m_held_packets_max, sls_steady_ms());
     drive_pending_player_connections();
     drive_pending_player_admissions();
 }
@@ -1554,7 +1565,10 @@ void CSLSListener::drive_pending_publisher_connections()
             it->authorized = true;
             // Its session is over, even if its own media has yet to play out.
             if (pub->has_peer_left())
+            {
                 pub->on_close();
+                pub->count_held_packets();
+            }
             // /disconnect. Checked only after the verdict: the backend may have
             // let it in by then, and is owed the close hook.
             if (pub->is_kick_requested())

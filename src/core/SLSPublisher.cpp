@@ -254,10 +254,7 @@ void CSLSPublisher::read_held_media()
         return;
     }
 
-    int held = 0;
-    int size = sizeof(held);
-    if (0 != m_srt->libsrt_getsockopt(SRTO_RCVDATA, "SRTO_RCVDATA", &held, &size))
-        held = 0;
+    const int held = count_held_packets();
     const int64_t now_ms = sls_steady_ms();
     if (held > 0 && now_ms < m_drain_deadline_ms && !m_drain_cut.load(std::memory_order_relaxed))
         return;
@@ -266,6 +263,17 @@ void CSLSPublisher::read_held_media()
     m_drain.store(Drain::DRAINED, std::memory_order_release);
     spdlog::info("[{}] CSLSPublisher::read_held_media, stream={}, drained, dropped packets={:d}.", fmt::ptr(this),
                  m_map_data_key, held);
+}
+
+int CSLSPublisher::count_held_packets()
+{
+    int held = 0;
+    int size = sizeof(held);
+    // Not broken any more means that libsrt has dropped the connection itself.
+    if (SRTS_BROKEN != get_sock_state() || 0 != m_srt->libsrt_getsockopt(SRTO_RCVDATA, "SRTO_RCVDATA", &held, &size))
+        held = 0;
+    m_held_packets.store(held, std::memory_order_relaxed);
+    return held;
 }
 
 bool CSLSPublisher::has_peer_left()

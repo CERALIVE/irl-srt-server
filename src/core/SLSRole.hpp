@@ -221,6 +221,16 @@ public:
         return false;
     }
 
+    // How many packets a role whose peer has left still holds for its viewers.
+    // Any thread.
+    virtual int held_packets() const
+    {
+        return 0;
+    }
+    // Asks the owner of a role whose peer has left to drop those that are not
+    // due yet. Any thread.
+    virtual void cut_drain() {}
+
     void set_conf(sls_conf_base_t *conf);
     void set_map_data(const char *map_key, CSLSMapData *map_data);
 

@@ -62,7 +62,8 @@ int CSLSMapPublisher::set_live_2_uplive(std::string strLive, std::string strUpli
     return SLS_OK;
 }
 
-int CSLSMapPublisher::set_push_2_publisher(std::string app_streamname, std::shared_ptr<CSLSRole> role)
+int CSLSMapPublisher::set_push_2_publisher(const std::string &app_streamname, std::shared_ptr<CSLSRole> role,
+                                           const CSLSRole *predecessor)
 {
     CSLSLock lock(&m_rwclock, true);
     std::map<std::string, std::shared_ptr<CSLSRole>>::iterator it;
@@ -70,7 +71,7 @@ int CSLSMapPublisher::set_push_2_publisher(std::string app_streamname, std::shar
     if (it != m_map_push_2_publisher.end())
     {
         const std::shared_ptr<CSLSRole> &cur_role = it->second;
-        if (NULL != cur_role)
+        if (cur_role && cur_role.get() != predecessor)
         {
             spdlog::error("[{}] CSLSMapPublisher::set_push_2_publisher, failed, cur_role={}, exist, app_streamname={}, "
                           "m_map_push_2_publisher.size()={:d}.",

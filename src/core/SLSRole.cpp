@@ -239,6 +239,9 @@ int CSLSRole::get_state(int64_t cur_time_ms)
         return m_state;
     }
 
+    if (drain_after_goodbye())
+        return m_state;
+
     int ret = get_sock_state();
     if (SLS_ERROR == ret || SRTS_BROKEN == ret || SRTS_CLOSED == ret || SRTS_NONEXIST == ret)
     {
@@ -513,6 +516,9 @@ int CSLSRole::handler_read_data(int64_t *last_read_time)
             SPDLOG_TRACE("[{}] CSLSRole::handler_read_data, no data ready, ignoring wake.", fmt::ptr(this));
             return SLS_OK;
         }
+        // libsrt also answers ECONNLOST for media it holds but that is not due.
+        if (err_no == SRT_ECONNLOST && drain_after_goodbye())
+            return SLS_OK;
         if (err_no == SRT_ECONNLOST || err_no == SRT_ENOCONN)
         {
             spdlog::info("[{}] CSLSRole::handler_read_data, peer gone (errno={:d}), closing connection.",
@@ -946,8 +952,9 @@ int CSLSRole::on_close()
 {
     if (!m_http_passed.load(std::memory_order_acquire))
         return SLS_OK;
-    if (strlen(m_http_url) == 0)
+    if (strlen(m_http_url) == 0 || m_close_posted)
         return SLS_OK;
+    m_close_posted = true;
 
     char on_event_url[URL_MAX_LEN] = {0};
     // VirtualCall: live uninit() already runs derived teardown before release;

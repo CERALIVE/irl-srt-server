@@ -208,6 +208,14 @@ public:
         return false;
     }
 
+    // Asked by the owning worker once the peer may be gone. True while the role
+    // still has received media to pass on, so it must not be torn down yet.
+    // Only a publisher drains.
+    virtual bool drain_after_goodbye()
+    {
+        return false;
+    }
+
     void set_conf(sls_conf_base_t *conf);
     void set_map_data(const char *map_key, CSLSMapData *map_data);
 
@@ -255,6 +263,8 @@ public:
     // listener callback can reject its repeats at the next handshake.
     void set_auth_reject_cache(std::shared_ptr<AuthRejectCache> cache);
     int on_connect();
+    // Posts the close hook, once: at the goodbye for a role that drains, at
+    // teardown otherwise.
     int on_close();
     // Push destinations harvested from the publish-auth webhook response.
     // Populated by check_http_passed; consumed by the listener handler to
@@ -531,6 +541,7 @@ protected:
     // timeouts, so a hung or trickling backend cannot hold a role open.
     std::atomic<int64_t> m_http_auth_deadline_ms{0};
     bool m_public_admission = false;
+    bool m_close_posted = false;
 
     // Bitrate limiting
     CSLSBitrateLimit *m_bitrate_limiter;

@@ -53,6 +53,19 @@ Compare fresh reads from the same connection. Establish a new baseline on reconn
 
 `mbpsRecvRate` measures transport traffic including headers and retransmissions since the last reset or connection start. An authorized `?reset` returns the sample and clears shared interval statistics, including loss, drops, viewer backpressure and backlog. Use plain `/stats` for media progress without affecting other readers.
 
+#### When a publisher disconnects
+
+SRT holds received media for the negotiated latency before a viewer may have it. After a publisher disconnects, the server passes that media on at the normal pace and then drops the stream.
+
+- `on_close` is sent when the publisher disconnects, not when its media has played out.
+- Until then the publisher stays in `/stats` under its `connectionId`, with its transport fields at zero.
+- This ends at the latest one second after the latency window. Media that is still not due by then is dropped.
+- A new publisher for the same stream is accepted at once and stays connected. It appears in `/stats` when the old one is done. Viewers keep their connection and read on without a gap in the data.
+- If the new publisher uses a shorter latency, it does not wait for the old one. The rest of the old media is dropped 500 ms after its own first media can be due.
+- `POST /disconnect` still ends the stream immediately.
+
+A publisher that is still connected keeps its stream as before.
+
 #### Control endpoints
 
 - `GET /stats` lists each player of a publisher with a `sessionId`: a positive integer, unique for the life of the process (it survives `SIGHUP` reloads and two sessions sharing one peer `ip:port` get different ids). Session ids start again at 1 when the process restarts, so every successful response also carries a top level `bootEpoch`: 16 lowercase hex characters drawn from the CSPRNG at startup, unchanged by reloads and different on every start. A player is identified by `bootEpoch`, its stream and its `sessionId` together. The players of every live configuration generation are listed: readers that keep playing in a manager retired by a reload stay under their stream, with their session ids, until they leave. An authorized response also carries a top level `logging` object, so the log pipeline can be monitored even when log lines are dropped: `droppedMessages` and `securityDroppedMessages` (lines lost to queue overrun), `suppressedRefusals` (refusal lines over the shared budget), `sinkStalled` (a log write has been blocked for at least 1 s right now), `sinkStallEvents`, and `securityEvents` with exact `authRefusals`, `admissionRefusals`, `kicks` and `adminDisconnects` counts.

@@ -40,7 +40,9 @@ public:
 
     int set_conf(std::string key, sls_conf_base_t *ca);
     int set_live_2_uplive(std::string strLive, std::string strUplive);
-    int set_push_2_publisher(std::string app_streamname, std::shared_ptr<CSLSRole> role);
+    // Fails if another role holds the name, unless that role is `predecessor`.
+    int set_push_2_publisher(const std::string &app_streamname, std::shared_ptr<CSLSRole> role,
+                             const CSLSRole *predecessor = nullptr);
     int remove(CSLSRole *role);
     void clear();
 

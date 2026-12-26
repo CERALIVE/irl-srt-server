@@ -75,6 +75,36 @@ TEST_CASE("CSLSMapData budget is alloc-balanced across add / dupe-add / remove")
     CHECK(m.get_total_ring_bytes() == 0);
 }
 
+TEST_CASE("CSLSMapData::reset_parsers lets a new publisher continue a ring without a false discontinuity")
+{
+    CSLSMapData m;
+    char k[] = "app/next";
+    REQUIRE(m.add(k) == SLS_OK);
+    m.set_timecode_scan(k, true);
+    const auto put = [&](int counter)
+    {
+        char packet[TS_PACK_LEN]{};
+        packet[0] = 0x47;
+        packet[1] = 0x01; // PID 0x100
+        packet[3] = static_cast<char>(0x10 | counter);
+        REQUIRE(m.put(k, packet, sizeof(packet)) == TS_PACK_LEN);
+    };
+    put(4);
+    put(5);
+    CHECK(m.get_ingest_discontinuities(k) == 0);
+
+    m.reset_parsers(k);
+    put(0);
+    CHECK(m.get_ingest_discontinuities(k) == 0);
+    put(7); // a real gap still counts
+    CHECK(m.get_ingest_discontinuities(k) == 1);
+
+    // The scanner belongs to the publisher that opted in; the ring stays.
+    CSLSMapData::TimecodeStats timecode;
+    CHECK_FALSE(m.get_timecode_stats(k, timecode));
+    CHECK(m.is_exist(k));
+}
+
 TEST_CASE("CSLSMapData::clear zeroes the budget for every freed ring")
 {
     CSLSMapData m;

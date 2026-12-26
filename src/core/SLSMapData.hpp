@@ -105,6 +105,9 @@ public:
     // counter so /stats can report a per-interval delta. False if `key` is
     // unknown or never opted in.
     bool get_timecode_stats(const char *key, TimecodeStats &stats, int clear = 0);
+    // A new publisher continues the ring of `key`: forget what the parsers
+    // learned from the previous one. Call only while nothing writes to it.
+    void reset_parsers(const char *key);
 
     int put(char *key, char *data, int len, int64_t *last_read_time = NULL);
     int get(char *key, char *data, int len, SLSRecycleArrayID *read_id, int aligned = 0);

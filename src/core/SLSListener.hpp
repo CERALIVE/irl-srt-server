@@ -340,10 +340,11 @@ private:
     int m_player_pending_max_per_ip{0};
     bool m_player_pending_count_loopback{false};
 
-    // Publishers awaiting the server-level on_connect webhook stay owned by
+    // Publishers awaiting the server-level on_connect webhook, or the last
+    // media of a publisher that said goodbye on the same stream, stay owned by
     // the listener. They are neither published in m_map_publisher nor handed
-    // to a role worker until authorization succeeds, so concurrent stats and
-    // takeover logic can never observe a partially admitted role.
+    // to a role worker until then, so concurrent stats and takeover logic can
+    // never observe a partially admitted role. Oldest first.
     struct PendingPublisherConnection
     {
         std::shared_ptr<CSLSPublisher> publisher;
@@ -353,14 +354,20 @@ private:
         std::string session_id;
         std::string peer_name;
         int peer_port = 0;
+        bool authorized = false;
+        // Steady clock: when its own first media is due. It waits for its
+        // predecessor until then, which costs its viewers nothing.
+        int64_t media_due_ms = 0;
     };
     std::vector<PendingPublisherConnection> m_pending_publisher_connections;
     // Publish a pending publisher: re-evaluate takeover now that the webhook
     // has resolved, complete every binding, then insert into m_map_publisher
-    // and hand the role to a worker. Consumes `pending` either way.
+    // and hand the role to a worker. SLS_PENDING keeps `pending` waiting for a
+    // predecessor that is still playing out; any other result consumes it.
     int finish_publisher_accept(PendingPublisherConnection &pending);
-    // Advance held publishers: admit those whose authorization resolved,
-    // tear down those refused or expired. Worker-tick driven.
+    // Advance held publishers: admit those whose authorization resolved and
+    // whose predecessor is done, tear down those refused or expired.
+    // Worker-tick driven.
     void drive_pending_publisher_connections();
 
     // Rate limiting structure

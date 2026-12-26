@@ -210,7 +210,7 @@ because none of them corresponds to a single legacy commit.
 | C5 | `acfb5e5` | `style(core): drop stray blank lines flagged by the clang-format gate` | `src/core/SLSRole.hpp`, `src/core/SLSRoleList.cpp` | style | style-only (whitespace) |
 | C6 | `3c88a1c` | `style(core): join the prune_locked lambda brace for clang-format 14` | `src/core/SLSPlayerRegistry.cpp` | style | style-only (whitespace) |
 | C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
-| C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp` | fix(core) | fork-only |
+| C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 
 Row count: 8.
 
@@ -230,14 +230,19 @@ Row count: 8.
   of a publisher that is still connected is unchanged. `on_close` is still sent
   at the goodbye, also by a publisher that leaves while it waits: the platform
   admits a same-key reconnect by it. Four publishers per stream may wait, which
-  bounds what one key can hold. `/disconnect` ends the waiting ones too; one
-  whose `on_connect` verdict is open is ended when the verdict arrives, so the
+  bounds what one key can hold; the next one takes the place of the oldest,
+  which has always left by then. The handoff list's 5 s limit counts from the
+  handover, not from the connect, or it would drop whoever waited longer.
+  `/disconnect` ends the waiting ones too, in every `server` block and every
+  live generation, because one may only wait where another is on air. One whose
+  `on_connect` verdict is open is ended when the verdict arrives, so the
   backend still gets its `on_close`. What is not recovered is media behind a
   packet that never arrived, because libsrt skips such a gap only while the
   connection is up, and media that libsrt itself drops: it frees a departed
   connection after 60 cleanup passes, and every closed socket in the process
   triggers one. Pullers do not drain.
-  `tests/test_publisher_goodbye.cpp` covers it over real SRT sockets.
+  `tests/test_publisher_goodbye.cpp` covers it over real SRT sockets,
+  `tests/e2e/reload_under_load.sh` covers `/disconnect` after a reload.
 
 - **C1 `29a1299`.** The A5/A6 ports carried the first-data probation window but
   not the authorization carve-out CERALIVE `master` had alongside it, so a
@@ -372,7 +377,7 @@ C, D and E, restricted to `src/`, is the same forty-two:
 | `src/core/SLSPusher.cpp` | D1 |
 | `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, E1, E3, E6, E11 |
 | `src/core/SLSRole.hpp` | A3, C5, C7, C8, D2, E1, E3, E4, E11 |
-| `src/core/SLSRoleList.cpp` | C5, E3, E4 |
+| `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | E6 |
 | `src/core/TSFileTimeReader.cpp` | A7 |
@@ -380,7 +385,7 @@ C, D and E, restricted to `src/`, is the same forty-two:
 | `src/core/conf.cpp` | D2, E8 |
 | `src/core/conf.hpp` | D2, E8 |
 | `src/core/sls_idle.hpp` | C1 |
-| `src/srt-live-server.cpp` | C7, D2, E1, E2, E6, E7, E11 |
+| `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on
 `main`, add it to Section A's `Port @ main` column (if it re-implements a legacy

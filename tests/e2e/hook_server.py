@@ -13,7 +13,9 @@ test client controls with --bind-port:
   --reserved PORTS  answer 200 with {"reserved": true}
   --deny PORTS      answer 403
 PORTS is "a-b" or "a". --deny-substring S answers 403 to any on_connect
-whose srt_url contains S. Everything else, and every publisher, gets 200.
+whose srt_url contains S. --slow-substring S answers any on_connect whose
+srt_url contains S after --slow-ms. Everything else, and every other
+publisher, gets 200.
 
 Player-key lookups (GET <any path>?player_key=K) answer {"stream_id": ...}
 for each --player-key K=STREAM_ID. For each --reserved-player-key K=STREAM_ID@IP
@@ -46,6 +48,7 @@ def main() -> None:
     parser.add_argument("--hold", type=port_range, action="append", default=[])
     parser.add_argument("--hold-max-ms", type=int, default=3500)
     parser.add_argument("--deny-substring", action="append", default=[])
+    parser.add_argument("--slow-substring", action="append", default=[])
     parser.add_argument("--player-key", action="append", default=[])
     parser.add_argument("--reserved-player-key", action="append", default=[])
     args = parser.parse_args()
@@ -126,6 +129,8 @@ def main() -> None:
             srt_url = query.get("srt_url", [""])[0]
             if event == "on_connect" and any(s in srt_url for s in args.deny_substring):
                 status = 403
+            elif event == "on_connect" and any(s in srt_url for s in args.slow_substring):
+                slow = True
             elif event == "on_connect" and role == "player":
                 if within(port, args.deny):
                     status = 403

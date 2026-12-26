@@ -594,7 +594,8 @@ json CSLSManager::disconnect_stream(std::string streamName)
     if (m_stopped)
         return ret;
 
-    // Iterate through all servers to find and disconnect the stream
+    // Every server: one may only have a publisher waiting under this name while
+    // another one has it on air.
     for (int i = 0; i < m_server_count; i++)
     {
         // Ask the owning worker to tear the publisher down on its next
@@ -619,7 +620,6 @@ json CSLSManager::disconnect_stream(std::string streamName)
             ret["status"] = "ok";
             ret["message"] = "Stream disconnected successfully";
             ret["stream"] = streamName;
-            break;
         }
     }
 

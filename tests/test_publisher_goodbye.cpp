@@ -229,6 +229,16 @@ struct Relay
         REQUIRE(srt_close(caller) == 0);
     }
 
+    // A whole short session, until the backend has heard of its end.
+    void visit(Backend &backend, char sender, int count)
+    {
+        const size_t before = backend.events().size();
+        const SRTSOCKET caller = publisher(3000);
+        REQUIRE(send(caller, sender, count));
+        goodbye(caller);
+        REQUIRE(until([&] { return backend.events().size() == before + 2; }));
+    }
+
     bool empty() { return path.publishers.get_publishers().empty(); }
 };
 
@@ -238,13 +248,16 @@ struct Server
     PublisherPath path;
     CSLSManager manager;
 
-    explicit Server(const std::string &directives)
+    explicit Server(const std::string &directives, bool twin = false)
     {
         path.configure(" allow publish all;", false,
-                       " latency_min 100;\n latency_max 10000;\n idle_streams_timeout 30;\n" + directives, 0);
+                       " latency_min 100;\n latency_max 10000;\n idle_streams_timeout 30;\n" + directives, 0, twin);
         REQUIRE(manager.start() == SLS_OK);
         REQUIRE(manager.is_single_thread());
-        manager.single_thread_handler(); // adopts the listener, so its events are not missed
+        // Adopts the listeners, so their events are not missed. A pass adopts at
+        // most one, and not every pass looks for one.
+        for (int pass = 0; pass < 10; ++pass)
+            manager.single_thread_handler();
     }
 
     ~Server()
@@ -311,6 +324,20 @@ TEST_CASE("a replacement that leaves again while it waits is played out in order
     CHECK(relay.until([&] { return relay.packets >= 120; }));
     CHECK(relay.received == numbered('a', 40) + numbered('b', 40) + numbered('c', 40));
     CHECK(srt_getsockstate(c) == SRTS_CONNECTED);
+}
+
+TEST_CASE("a replacement that waited longer than workers may take to pick it up is not dropped")
+{
+    Relay relay;
+    const SRTSOCKET a = relay.publisher(6000);
+    REQUIRE(Relay::send(a, 'a', 40));
+    relay.goodbye(a);
+    const SRTSOCKET b = relay.publisher(6000);
+    REQUIRE(Relay::send(b, 'b', 40));
+
+    CHECK(relay.until([&] { return relay.packets >= 80; }, std::chrono::seconds(10)));
+    CHECK(relay.received == numbered('a', 40) + numbered('b', 40));
+    CHECK(srt_getsockstate(b) == SRTS_CONNECTED);
 }
 
 TEST_CASE("a replacement with a shorter latency does not wait for the old one to play out")
@@ -380,13 +407,7 @@ TEST_CASE("the close hook of a replacement that leaves while it waits does not w
     Backend backend(true); // so a late close hook locks the next publisher out
     Relay relay(backend.directive());
     for (const char sender : {'a', 'b'})
-    {
-        const size_t before = backend.events().size();
-        const SRTSOCKET caller = relay.publisher(3000);
-        REQUIRE(Relay::send(caller, sender, 40));
-        relay.goodbye(caller);
-        REQUIRE(relay.until([&] { return backend.events().size() == before + 2; }));
-    }
+        relay.visit(backend, sender, 40);
     CHECK(relay.received.empty()); // the first one still plays out
     const SRTSOCKET c = relay.publisher(3000);
     CHECK(Relay::send(c, 'c', 40));
@@ -401,26 +422,40 @@ TEST_CASE("one stream may not queue publishers without limit")
 {
     Backend backend;
     Relay relay(backend.directive());
-    std::string media;
     // The first plays out, the other four take every place its stream has.
     for (const char sender : {'a', 'b', 'c', 'd', 'e'})
-    {
-        const std::ptrdiff_t before = backend.connects();
-        const SRTSOCKET caller = relay.publisher(3000);
-        REQUIRE(Relay::send(caller, sender, 5));
-        REQUIRE(relay.until([&] { return backend.connects() == before + 1; }));
-        relay.goodbye(caller);
-        media += numbered(sender, 5);
-    }
-    const SRTSOCKET refused = relay.publisher(3000);
-    Relay::send(refused, 'f', 5);
+        relay.visit(backend, sender, 5);
+    const SRTSOCKET f = relay.publisher(3000);
+    CHECK(Relay::send(f, 'f', 5));
     relay.publisher(200, "publish/live/other");
     CHECK(relay.until([&] { return relay.path.publishers.get_publisher("publish/live/other") != nullptr; }));
     REQUIRE(relay.received.empty());
 
-    CHECK(relay.until([&] { return relay.path.publishers.get_publisher(relay.key) == nullptr; }));
-    CHECK(relay.received == media);
-    CHECK(backend.connects() == 6); // five and the other stream
+    // The oldest of those that waited made room for the newest.
+    CHECK(relay.until([&] { return relay.packets >= 25; }));
+    CHECK(relay.received ==
+          numbered('a', 5) + numbered('c', 5) + numbered('d', 5) + numbered('e', 5) + numbered('f', 5));
+    CHECK(srt_getsockstate(f) == SRTS_CONNECTED);
+    CHECK(backend.connects() == 7); // six and the other stream
+}
+
+TEST_CASE("a waiting publisher that is still connected is not pushed out by the next one")
+{
+    Backend backend;
+    Relay relay(backend.directive());
+    for (const char sender : {'a', 'b', 'c', 'd'})
+        relay.visit(backend, sender, 5);
+    const SRTSOCKET e = relay.publisher(3000);
+    REQUIRE(Relay::send(e, 'e', 5));
+    REQUIRE(relay.until([&] { return backend.connects() == 5; }));
+    const SRTSOCKET refused = relay.publisher(3000);
+    Relay::send(refused, 'f', 5);
+
+    CHECK(relay.until([&] { return relay.packets >= 25; }));
+    CHECK(relay.received ==
+          numbered('a', 5) + numbered('b', 5) + numbered('c', 5) + numbered('d', 5) + numbered('e', 5));
+    CHECK(srt_getsockstate(e) == SRTS_CONNECTED);
+    CHECK(backend.connects() == 5);
 }
 
 TEST_CASE("/disconnect also ends the publisher that waits behind one that said goodbye")
@@ -462,4 +497,26 @@ TEST_CASE("/disconnect also ends the publisher that waits behind one that said g
     CHECK(server.until([&] { return srt_getsockstate(b) != SRTS_CONNECTED; }));
     CHECK_FALSE(server.on_air());
     srt_close(b);
+}
+
+TEST_CASE("/disconnect ends a live publisher although another server block has one waiting under its name")
+{
+    Backend backend;
+    Server server(backend.directive(), true);
+    const SRTSOCKET live = server.path.connect(AF_INET, 200, "publish/live/fixture", server.path.twin_port);
+    REQUIRE(Relay::send(live, 'a', 40));
+    REQUIRE(server.until([&] { return server.on_air(); }));
+    std::promise<void> verdict;
+    backend.hold(verdict.get_future().share());
+    const SRTSOCKET waiting = server.path.connect(AF_INET, 200);
+    REQUIRE(server.until([&] { return backend.connects() == 2; }));
+
+    CHECK(server.manager.disconnect_stream("publish/live/fixture").at("status") == "ok");
+    CHECK(server.until([&] { return !server.on_air(); }, std::chrono::milliseconds(1500)));
+    verdict.set_value();
+    CHECK(server.until([&] { return backend.events().size() == 4; }));
+    CHECK(backend.events() == Events{"on_connect", "on_connect", "on_close", "on_close"});
+    CHECK_FALSE(server.on_air());
+    srt_close(live);
+    srt_close(waiting);
 }

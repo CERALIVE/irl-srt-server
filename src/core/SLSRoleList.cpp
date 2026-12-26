@@ -136,7 +136,7 @@ int CSLSRoleList::reap_unadopted(int64_t now_ms, int64_t ttl_ms)
                 undecided.push_back(role);
                 it = m_list_role.erase(it);
             }
-            else if (role && !is_listener && now_ms - role->get_stat_start_time() > ttl_ms)
+            else if (role && !is_listener && now_ms - role->get_handoff_time() > ttl_ms)
             {
                 stale.push_back(role);
                 it = m_list_role.erase(it);
@@ -151,7 +151,7 @@ int CSLSRoleList::reap_unadopted(int64_t now_ms, int64_t ttl_ms)
     for (auto &role : undecided)
     {
         role->on_worker_tick();
-        if (!role->defers_teardown() && now_ms - role->get_stat_start_time() > ttl_ms)
+        if (!role->defers_teardown() && now_ms - role->get_handoff_time() > ttl_ms)
             stale.push_back(role);
         else
             requeue.push_back(role);

@@ -16,7 +16,10 @@
 # gets exactly one on_close; session ids stay unique across generations; a
 # reader from before
 # every reload can still be kicked by session, exactly, while its neighbour on
-# the same peer port keeps playing; drained managers are destroyed under load;
+# the same peer port keeps playing; /disconnect ends a publisher from before a
+# reload although a second one with its name still waits for its verdict in the
+# current generation, and ends that one too; drained managers are destroyed
+# under load;
 # the control plane never fails a request other than the documented 500 while
 # no generation is current; clean shutdown.
 E2E_NAME=RELOAD-UNDER-LOAD
@@ -34,7 +37,8 @@ LOAD_FLAG="$WORKDIR/load.run"
 make_ts "$WORKDIR/in.ts" 120
 # Port 47320's on_connect is answered after 3 s, so that reader is still
 # pending when the first reload lands.
-start_hooks "$HOOK_PORT" --slow 47320-47320 --slow 47500-47549 --slow-ms 3000
+# Publishers of "twice" get their verdict late as well.
+start_hooks "$HOOK_PORT" --slow 47320-47320 --slow 47500-47549 --slow-substring live/twice --slow-ms 3000
 start_sls "$CONF"
 
 reloads_done() { grep -c "Reloaded successfully." "$SERVER_LOG" || true; }
@@ -58,6 +62,11 @@ g0a="$(session_of 47301 1)"
 g0b="$(session_of 47301 2)"
 epoch="$(hooks "$(player_hook 47301)" | sed -n 1p | jq -r .boot_epoch)"
 EPOCH=(--data-urlencode "boot_epoch=$epoch")
+
+twice_hook() { echo ".on_event == \"$1\" and .role_name == \"publisher\" and (.srt_url | endswith(\"live/twice\"))"; }
+cp "$WORKDIR/in.ts" "$WORKDIR/twice.ts"
+start_publisher "publish/live/twice" "$WORKDIR/twice.ts" twice0
+wait_until 15 publisher_live "publish/live/twice" || fail "the publisher of twice never went live"
 
 # A reader whose verdict is outstanding across the first reload.
 start_reader pend --streamid play/live/gen0 --bind-port 47320 --duration-ms 120000
@@ -176,6 +185,19 @@ expect_status 200 "kick current session $g3" POST "/disconnect-player" "${AUTH[@
 wait_until 5 reader_closed gen3r 0 || fail "current-generation session $g3 was not disconnected"
 reader_closed gen2r 0 && fail "an untargeted reader in gen2 was disconnected"
 pass "kicks reached the oldest retiring, a middle retiring and the current generation, each exactly"
+
+# One /disconnect ends both publishers of a stream: the live one from before
+# the reloads, and the one that waits for its verdict in the current generation.
+publisher_live "publish/live/twice" || fail "the pre-reload publisher of twice is not live"
+start_publisher "publish/live/twice" "$WORKDIR/twice.ts" twice3
+wait_until 2 hook_count_at_least "$(twice_hook on_connect)" 2 || fail "the second on_connect of twice never arrived"
+expect_status 200 "disconnect twice" POST "/disconnect?stream=publish/live/twice" "${AUTH[@]}"
+live_port="$(hooks "$(twice_hook on_connect)" | sed -n 1p | jq -r .remote_port)"
+wait_until 5 hook_count_at_least "$(twice_hook on_close) and .remote_port == \"$live_port\"" 1 ||
+    fail "/disconnect answered 200, but the live publisher from before the reload stayed on air"
+wait_until 10 hook_count_at_least "$(twice_hook on_close)" 2 || fail "the waiting publisher of twice got no on_close"
+stats | jq -e '.publishers["publish/live/twice"] == null' >/dev/null || fail "twice is still on air after /disconnect"
+pass "one /disconnect ended a live publisher from before a reload and the one waiting under its name"
 
 # Let the retired generations drain while the load continues: their
 # managers are stopped and destroyed with HTTP requests in flight.

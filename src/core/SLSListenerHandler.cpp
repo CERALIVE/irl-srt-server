@@ -50,7 +50,7 @@ constexpr int64_t ACTIVE_INCUMBENT_RECV_WINDOW_MS = 1000;
 
 // How many of the held publishers may belong to one stream. Publishers that
 // said goodbye keep their place until their media has played out, and with it
-// up to a full receive buffer.
+// up to a full receive buffer. The next one takes the place of the oldest.
 constexpr size_t MAX_PENDING_PUBLISHERS_PER_STREAM = 4;
 
 // How long past its own latency window a replacement lets the previous
@@ -809,8 +809,7 @@ int CSLSListener::handler()
     // accept time is the bound on how many sockets may be held, and a
     // per-stream dedup so one key cannot open an unbounded number of
     // concurrent authorization requests. Held publishers that said goodbye
-    // themselves do not block the next one, which queues behind them, up to
-    // MAX_PENDING_PUBLISHERS_PER_STREAM.
+    // themselves do not block the next one, which queues behind them.
     if (m_pending_publisher_connections.size() >= MAX_PENDING_PUBLISHER_CONNECTIONS)
     {
         SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
@@ -822,17 +821,19 @@ int CSLSListener::handler()
     }
     size_t queued = 0;
     bool contested = false;
-    for (const auto &pending : m_pending_publisher_connections)
+    auto oldest = m_pending_publisher_connections.end();
+    for (auto it = m_pending_publisher_connections.begin(); it != m_pending_publisher_connections.end(); ++it)
     {
-        if (pending.key_stream_name != key_stream_name)
+        if (it->key_stream_name != key_stream_name)
             continue;
-        ++queued;
-        if (pending.authorized && pending.publisher->has_peer_left())
-            pending.publisher->on_close(); // the backend hears of this goodbye before it is asked about the next one
+        if (queued++ == 0)
+            oldest = it;
+        if (it->authorized && it->publisher->has_peer_left())
+            it->publisher->on_close(); // the backend hears of this goodbye before it is asked about the next one
         else
             contested = true;
     }
-    if (contested || queued >= MAX_PENDING_PUBLISHERS_PER_STREAM)
+    if (contested)
     {
         SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
                         "[connection:{}] deferred publisher accept: {} already pending for stream='{}', refusing "
@@ -841,6 +842,15 @@ int CSLSListener::handler()
         srt->libsrt_close();
         delete srt;
         return client_count;
+    }
+    if (queued >= MAX_PENDING_PUBLISHERS_PER_STREAM)
+    {
+        // All of them have left, so only the media the oldest still holds is lost.
+        spdlog::info("[connection:{}] {} departed publishers already wait for stream='{}', dropping the oldest.",
+                     session_id, queued, key_stream_name);
+        oldest->publisher->uninit();
+        m_map_publisher->remove_waiting(key_stream_name, oldest->publisher.get());
+        m_pending_publisher_connections.erase(oldest);
     }
 
     std::shared_ptr<CSLSPublisher> pub_sp = std::make_shared<CSLSPublisher>();
@@ -998,6 +1008,7 @@ int CSLSListener::finish_publisher_accept(PendingPublisherConnection &pending)
         return SLS_ERROR;
     }
 
+    pub->set_handoff_time(sls_gettime_ms());
     m_list_role->push(pub_sp);
     spdlog::info("[{}] CSLSListener::finish_publisher_accept, new publisher[{}:{:d}], stream='{}'.", fmt::ptr(this),
                  pending.peer_name, pending.peer_port, pending.key_stream_name);

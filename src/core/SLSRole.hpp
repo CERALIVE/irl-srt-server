@@ -149,11 +149,16 @@ public:
     int get_state(int64_t cur_time_microsec = 0);
     int get_sock_state();
     char *get_role_name();
-    // Creation timestamp (ms), stamped once at construction and never updated.
-    // Used to reap roles that sit un-adopted in the worker handoff list.
-    int64_t get_stat_start_time()
+    // Since when (ms) a worker could adopt this role: its creation, unless its
+    // listener held it back and handed it over later. Used to reap roles that
+    // sit un-adopted in the worker handoff list.
+    int64_t get_handoff_time() const
     {
-        return m_stat_start_time;
+        return m_handoff_time > 0 ? m_handoff_time : m_stat_start_time;
+    }
+    void set_handoff_time(int64_t now_ms)
+    {
+        m_handoff_time = now_ms;
     }
 
     // Ask the owning worker to tear this role down on its next state check.
@@ -382,6 +387,7 @@ protected:
     inline static std::atomic<uint64_t> s_next_connection_id{1};
     const uint64_t m_connection_id = s_next_connection_id.fetch_add(1, std::memory_order_relaxed);
     int64_t m_stat_start_time;
+    int64_t m_handoff_time = 0;
     int64_t m_invalid_begin_tm;     //
     void sample_bitrate(int bytes, int64_t now_ms);
     int64_t m_stat_bitrate_last_tm;

@@ -5,7 +5,7 @@
 # API — the "must not change the stats/control API shape" constraint — so a
 # later change that adds, removes, or renames a key is caught here.
 #
-# It deliberately asserts ONLY the key/shape structure, never volatile values:
+# The fixtures assert only structure. A separate check verifies reader progress:
 # every response is passed through tests/e2e/normalize-stats.jq, which redacts
 # counters/rates/timestamps/ids to type placeholders and collapses the dynamic
 # publisher-map key. See that filter for the per-field rationale.
@@ -173,6 +173,25 @@ if [ "$one_norm" != "$all_norm" ]; then
     fail "GET /stats?publisher= shape differs from GET /stats shape"
 fi
 echo "OK GET /stats?publisher= shape matches GET /stats"
+
+# Two samples of the same socket must advance across a publisher stats reset.
+session="$(jq -r --arg k "$PUB_KEY" '.publishers[$k].players[0].sessionId' <<<"$stats")"
+previous=0
+for query in stats 'stats?reset' stats; do
+    for ((i=0; i<30; i++)); do
+        current="$(curl -fsS -H "Authorization: $API_KEY" "$HTTP/$query" |
+            jq -er --arg k "$PUB_KEY" --argjson id "$session" '
+                .publishers[$k].players[] | select(.sessionId == $id)
+                | select(.byteRetransTotal >= 0 and .byteRetransTotal <= .byteSentTotal)
+                | .byteSentTotal')" || fail "invalid reader totals for session $session"
+        (( current >= previous )) || fail "reader bytes went backwards"
+        if (( current > previous )); then break; fi
+        sleep 0.2
+    done
+    (( current > previous )) || fail "reader bytes stalled at $previous on $query"
+    previous=$current
+done
+echo "OK reader byte totals advance across stats reset"
 
 if [ "$UPDATE" -eq 1 ]; then
     echo "STATS-SNAPSHOT: fixtures updated."

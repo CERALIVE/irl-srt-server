@@ -478,6 +478,8 @@ json CSLSManager::create_json_players(int server_index, CSLSRole *publisher)
         entry["mbpsSendRate"] = player.mbps_send_rate;
         entry["pktSndDropTotal"] = player.pkt_snd_drop_total;
         entry["pktRetransTotal"] = player.pkt_retrans_total;
+        entry["byteSentTotal"] = player.byte_sent_total;
+        entry["byteRetransTotal"] = player.byte_retrans_total;
         players.push_back(std::move(entry));
     }
     return players;

@@ -142,6 +142,26 @@ TEST_CASE("PlayerRegistry: session ids are unique, increasing and shared by ever
     CHECK(listed[0].session_id == p2.session_id);
 }
 
+TEST_CASE("PlayerRegistry: byte totals belong to each reader session, not its peer or stream")
+{
+    CSLSPlayerRegistry registry;
+    LivePlayer first;
+    LivePlayer second;
+    first.snapshot->byte_sent_total = 9000000000ULL;
+    first.snapshot->byte_retrans_total = 5000000000ULL;
+    registry.add(session_registration("live/stream/one", first, true));
+    registry.add(session_registration("live/stream/one", second, true));
+
+    const auto players = registry.list("live/stream/one", 1000);
+    REQUIRE(players.size() == 2);
+    for (const auto &player : players)
+    {
+        const bool original = player.session_id == first.session_id;
+        CHECK(player.byte_sent_total == (original ? 9000000000ULL : 0));
+        CHECK(player.byte_retrans_total == (original ? 5000000000ULL : 0));
+    }
+}
+
 TEST_CASE("PlayerRegistry: a kick selects exactly one session, even when two share a peer address")
 {
     // Two SRT sessions multiplexed on one peer ip:port (C61-K2): only the

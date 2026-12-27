@@ -294,6 +294,9 @@ std::vector<PlayerView> CSLSPlayerRegistry::list(const std::string &stream_key, 
             view.mbps_send_rate = player.snapshot->mbps_send_rate.load(std::memory_order_relaxed);
             view.pkt_snd_drop_total = player.snapshot->pkt_snd_drop_total.load(std::memory_order_relaxed);
             view.pkt_retrans_total = player.snapshot->pkt_retrans_total.load(std::memory_order_relaxed);
+            // Read the subset first so its matching sent total (or a newer one) is visible.
+            view.byte_retrans_total = player.snapshot->byte_retrans_total.load(std::memory_order_acquire);
+            view.byte_sent_total = player.snapshot->byte_sent_total.load(std::memory_order_relaxed);
         }
         views.push_back(std::move(view));
     }

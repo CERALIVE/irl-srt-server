@@ -35,6 +35,8 @@
       "pktSentNAKTotal": "<number>",
       "players": [
         {
+          "byteRetransTotal": "<number>",
+          "byteSentTotal": "<number>",
           "clientId": "<string>",
           "latency": "<number>",
           "mbpsSendRate": "<number>",

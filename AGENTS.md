@@ -60,6 +60,7 @@ ctest --test-dir build --output-on-failure
 | Publisher identity, media progress and rate expiry (HTTP and POST) | `CONFIGURATION.md` (HTTP stats), ledger C7, `tests/test_dualstack_publisher.cpp`, `tests/test_thread_races.cpp` |
 | End of a publisher's stream, and its replacement | `CONFIGURATION.md` (when a publisher disconnects), ledger C8, `tests/test_publisher_goodbye.cpp` |
 | SRT calls on a worker thread (accept, read, write): none may block | Ledger C9, `tests/test_worker_never_waits.cpp` |
+| Reader byte totals: sample on the worker only | `CONFIGURATION.md` (HTTP stats), ledger C10, `tests/test_reader_bytes.cpp`, `tests/test_player_registry.cpp`, `tests/e2e/stats_snapshot.sh` |
 | Player kick, admission caps, log redaction and async logging | [Ledger Section E](docs/notes/upstream-hardfork-sls-ledger.md#section-e--fork-only-player-admission-and-logging); `CONFIGURATION.md`; `tests/e2e/player_admission.sh` |
 
 ## HARD RULES
@@ -67,7 +68,7 @@ ctest --test-dir build --output-on-failure
 - Use installed SYSTEM libsrt; no srt submodule. The production/CI install must use the pinned CERALIVE/srt release.
 - Keep submodules: spdlog, json, thread-pool, cpp-httplib, CxxUrl.
 - Canonical/default branch is `main`; preserve `legacy` history, never force-push or delete it.
-- Server source stays upstream except ledgered, tested security ports, the C7 publisher stats fix, the C8 publisher goodbye fix (owner request, 2026-12-26), the C9 frozen worker fix, the D1 relay readiness fix and the owner-approved Section E changes (2026-11-06); this fork does not offer fixes upstream (owner decision, 2026-10-28).
+- Server source stays upstream except ledgered, tested security ports, the C7 publisher stats fix, the C8 publisher goodbye fix (owner request, 2026-12-26), the C9 frozen worker fix, C10 reader byte totals, the D1 relay readiness fix and the owner-approved Section E changes (2026-11-06); this fork does not offer fixes upstream (owner decision, 2026-10-28).
 - Keep all four libsrt pin inputs aligned; pair server and device libsrt release pins and reject retired SHAs.
 - Socket option numbers 118, 119 and 120 are ABI; never renumber them or add a compat shim to SLS.
 - Stock-libsrt negative CI passes only on SRTO_SRTLAPATCHES compile failure; never add a source fallback.

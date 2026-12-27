@@ -198,7 +198,7 @@ five Section-A ports (`b294de0`, `80f5ff4`, `fcf0df4`, `6fb21f7`, `7bfdbe8`).
 Four are `port(sls):` follow-ups that restore a CERALIVE-`master` detail the
 first port dropped, or answer a clang-tidy/clang-analyzer finding the port
 brought into the diff gate's scope; two are whitespace-only `style(core):`
-commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. None of them has a legacy row
+commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. C10 adds reader byte totals. None of them has a legacy row
 because none of them corresponds to a single legacy commit.
 
 | # | `main` SHA | Subject | Files | Category | Disposition |
@@ -212,8 +212,20 @@ because none of them corresponds to a single legacy commit.
 | C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
 | C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 | C9 | pending | `fix(core): never let a worker wait in accept or read` | `src/core/SLSSrt.cpp`, `src/core/SLSListenerHandler.cpp` | fix(core) | fork-only |
+| C10 | pending | `feat(metering): report sent and retransmitted bytes per reader` | `src/core/SLSRole.cpp`, `src/core/SLSPlayerRegistry.cpp`, `src/core/SLSPlayerRegistry.hpp`, `src/core/SLSManager.cpp` | feat(metering) | fork-only |
 
-Row count: 9.
+Row count: 10.
+
+- **C10.** Player rates and packet counts cannot tell how many bytes a reader
+  used. The worker samples cumulative SRT bytes into the session snapshot.
+  `tests/test_player_registry.cpp` checks independent 64-bit totals and
+  `tests/e2e/stats_snapshot.sh` checks both GET shapes and progress across reset.
+  The pinned SRT `BytesPackets::bytesWithHdr` uses a 32-bit packet count
+  with a 64-bit payload count. Each wrap drops 44 bytes per packet for
+  the preceding 2^32 packets. The worker restores that header contribution
+  independently for sent and retransmitted data. This assumes fewer than
+  2^32 packets between successful samples. Recheck the compensation on an
+  SRT pin change. `tests/test_reader_bytes.cpp` drives both wraps.
 
 - **C7.** The receive callback cannot update bitrate during silence. At readout,
   expire the sample after one interval and report cumulative media bytes even
@@ -379,7 +391,7 @@ C, D and E, restricted to `src/`, is the same forty-three:
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
-| `src/core/SLSManager.cpp` | C7, C8, E1, E2, E3, E4, E5, E6, E9 |
+| `src/core/SLSManager.cpp` | C7, C8, C10, E1, E2, E3, E4, E5, E6, E9 |
 | `src/core/SLSManager.hpp` | E1, E2, E4, E9 |
 | `src/core/SLSMapData.cpp` | C8 |
 | `src/core/SLSMapData.hpp` | C8 |
@@ -387,13 +399,13 @@ C, D and E, restricted to `src/`, is the same forty-three:
 | `src/core/SLSMapPublisher.hpp` | C8 |
 | `src/core/SLSPlayer.cpp` | E3, E4 |
 | `src/core/SLSPlayer.hpp` | E3, E4 |
-| `src/core/SLSPlayerRegistry.cpp` | C6, E1, E3 |
-| `src/core/SLSPlayerRegistry.hpp` | E1, E3 |
+| `src/core/SLSPlayerRegistry.cpp` | C6, C10, E1, E3 |
+| `src/core/SLSPlayerRegistry.hpp` | C10, E1, E3 |
 | `src/core/SLSPublisher.cpp` | A1, A3, C8 |
 | `src/core/SLSPublisher.hpp` | A1, C8 |
 | `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
-| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, E1, E3, E6, E11 |
+| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, E1, E3, E6, E11 |
 | `src/core/SLSRole.hpp` | A3, C5, C7, C8, D2, E1, E3, E4, E11 |
 | `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |

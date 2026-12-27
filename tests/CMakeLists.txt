@@ -27,6 +27,11 @@ add_executable(sls_tests
 target_link_libraries(sls_tests PRIVATE sls_core doctest srt)
 add_test(NAME unit COMMAND sls_tests)
 
+# Keep the synthetic srt_bistats samples out of every other test.
+add_executable(sls_reader_bytes_tests test_main.cpp test_reader_bytes.cpp)
+target_link_libraries(sls_reader_bytes_tests PRIVATE sls_core doctest srt)
+add_test(NAME reader_bytes COMMAND sls_reader_bytes_tests)
+
 # Live sockets stay outside the pure unit harness.
 add_executable(sls_pusher_tests test_main.cpp test_pusher_connect.cpp)
 target_link_libraries(sls_pusher_tests PRIVATE sls_core doctest srt)

@@ -1172,8 +1172,13 @@ void CSLSRole::sample_viewer_snd_drops()
         m_player_snapshot->mbps_send_rate.store(stats.mbpsSendRate, std::memory_order_relaxed);
         m_player_snapshot->pkt_snd_drop_total.store(stats.pktSndDropTotal, std::memory_order_relaxed);
         m_player_snapshot->pkt_retrans_total.store(stats.pktRetransTotal, std::memory_order_relaxed);
-        m_player_snapshot->byte_sent_total.store(stats.byteSentTotal, std::memory_order_relaxed);
-        m_player_snapshot->byte_retrans_total.store(stats.byteRetransTotal, std::memory_order_release);
+        auto &snapshot = *m_player_snapshot;
+        const auto sent = snapshot.sent_headers.restore(stats.byteSentTotal, static_cast<uint32_t>(stats.pktSentTotal));
+        // pktRetransTotal exposes the same unsigned count through a signed int.
+        const auto retrans =
+            snapshot.retrans_headers.restore(stats.byteRetransTotal, static_cast<uint32_t>(stats.pktRetransTotal));
+        snapshot.byte_sent_total.store(sent, std::memory_order_relaxed);
+        snapshot.byte_retrans_total.store(retrans, std::memory_order_release);
     }
     int64_t delta = stats.pktSndDropTotal - m_snd_drops_reported;
     if (delta > 0)

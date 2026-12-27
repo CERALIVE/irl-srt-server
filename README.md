@@ -10,7 +10,8 @@ This repository is the IRL focused fork of SLS. It adds SRTLA (bonded cellular) 
 ## CERALIVE fork
 
 **Reader traffic.** `GET /stats` reports `byteSentTotal` and `byteRetransTotal`
-per player session. Sent bytes already include retransmissions.
+per player session. Both include headers even after the SRT packet counters
+wrap. Sent bytes already include retransmissions.
 
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
 The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect

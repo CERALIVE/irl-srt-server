@@ -220,6 +220,12 @@ Row count: 10.
   used. The worker samples cumulative SRT bytes into the session snapshot.
   `tests/test_player_registry.cpp` checks independent 64-bit totals and
   `tests/e2e/stats_snapshot.sh` checks both GET shapes and progress across reset.
+  The pinned SRT `BytesPackets::bytesWithHdr` uses a 32-bit packet count
+  with a 64-bit payload count. Each wrap drops 44 bytes per packet for
+  the preceding 2^32 packets. The worker restores that header contribution
+  independently for sent and retransmitted data. This assumes fewer than
+  2^32 packets between successful samples. Recheck the compensation on an
+  SRT pin change. `tests/test_reader_bytes.cpp` drives both wraps.
 
 - **C7.** The receive callback cannot update bitrate during silence. At readout,
   expire the sample after one interval and report cumulative media bytes even

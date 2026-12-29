@@ -62,7 +62,7 @@ ctest --test-dir build --output-on-failure
 | SRT calls on a worker thread (accept, read, write): none may block | Ledger C9, `tests/test_worker_never_waits.cpp` |
 | Initial accept logs, queued roles at shutdown and pending viewer keys on reload | Ledger C11, `tests/test_worker_never_waits.cpp`, `tests/test_log_pipeline.cpp` |
 | Reader byte totals: sample on the worker only | `CONFIGURATION.md` (HTTP stats), ledger C10, `tests/test_reader_bytes.cpp`, `tests/test_player_registry.cpp`, `tests/e2e/stats_snapshot.sh` |
-| Stream ID handshake checks | `CONFIGURATION.md` (Streamid routing), ledger C12, `tests/test_listener_handshake.cpp`, `tests/e2e/log_resilience.sh` |
+| Stream ID checks and refusal summaries | `CONFIGURATION.md` (Streamid routing), ledger C12 and E13, `tests/test_listener_handshake.cpp`, `tests/test_refusal_budget.cpp`, `tests/e2e/log_resilience.sh` |
 | Player kick, admission caps, log redaction and async logging | [Ledger Section E](docs/notes/upstream-hardfork-sls-ledger.md#section-e--fork-only-player-admission-and-logging); `CONFIGURATION.md`; `tests/e2e/player_admission.sh` |
 
 ## HARD RULES

@@ -119,10 +119,11 @@ enum class SLSSecurityEvent : int
 
 void sls_count_security_event(SLSSecurityEvent event);
 
-// Independent process-wide budgets (each burst 50, then 20 lines/s).
-// Both contribute to the same suppression counter and 10 s summary.
+// Independent process-wide budgets. Only server refusals supply an IP;
+// their accompanying libsrt diagnostics consume lines, not refusals.
 bool sls_refusal_log_allowed();
-bool sls_malformed_id_log_allowed();
+bool sls_malformed_id_log_allowed(const char *ip = nullptr);
+void sls_malformed_id_tick(int64_t now_ms);
 
 // The logger for security events. Never null.
 std::shared_ptr<spdlog::logger> sls_security_logger();
@@ -178,14 +179,14 @@ bool sls_write_nonblocking(int fd, const char *buf, size_t len, int64_t timeout_
 void sls_libsrt_log_handler(void *opaque, int level, const char *file, int line, const char *area, const char *message);
 
 // Count each refusal once, not once per accompanying libsrt warning.
-#define SLS_REFUSAL_LOG(event, level, ...) SLS_LIMITED_LOG(sls_refusal_log_allowed, event, level, __VA_ARGS__)
-#define SLS_MALFORMED_ID_LOG(level, ...)                                                                               \
-    SLS_LIMITED_LOG(sls_malformed_id_log_allowed, SLSSecurityEvent::ADMISSION_REFUSAL, level, __VA_ARGS__)
+#define SLS_REFUSAL_LOG(event, level, ...) SLS_LIMITED_LOG(sls_refusal_log_allowed(), event, level, __VA_ARGS__)
+#define SLS_MALFORMED_ID_LOG(ip, level, ...)                                                                           \
+    SLS_LIMITED_LOG(sls_malformed_id_log_allowed(ip), SLSSecurityEvent::ADMISSION_REFUSAL, level, __VA_ARGS__)
 #define SLS_LIMITED_LOG(allowed, event, level, ...)                                                                    \
     do                                                                                                                 \
     {                                                                                                                  \
         sls_count_security_event(event);                                                                               \
-        if (allowed())                                                                                                 \
+        if (allowed)                                                                                                   \
             sls_security_logger()->level(__VA_ARGS__);                                                                 \
     } while (0)
 

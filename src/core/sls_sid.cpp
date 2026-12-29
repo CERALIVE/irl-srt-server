@@ -110,9 +110,8 @@ bool sls_validate_sid_format(const char *sid)
            sls_is_safe_name(r->second.c_str());
 }
 
-static std::string numeric_peer(const sockaddr *peer)
+static std::string numeric_peer(const sockaddr *peer, char (&ip)[INET6_ADDRSTRLEN])
 {
-    char ip[INET6_ADDRSTRLEN];
     if (peer && peer->sa_family == AF_INET)
     {
         const auto *v4 = reinterpret_cast<const sockaddr_in *>(peer);
@@ -134,7 +133,9 @@ static int check_streamid(SRTSOCKET ns, const sockaddr *peer, const char *stream
         return 0;
 
     srt_setrejectreason(ns, SRT_REJX_BAD_REQUEST);
-    SLS_MALFORMED_ID_LOG(warn, "[listener] Malformed stream ID | peer={}", numeric_peer(peer));
+    char ip[INET6_ADDRSTRLEN] = "unknown";
+    const auto address = numeric_peer(peer, ip);
+    SLS_MALFORMED_ID_LOG(ip, warn, "[listener] Malformed stream ID | peer={}", address);
     return -1;
 }
 

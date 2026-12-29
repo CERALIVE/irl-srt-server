@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <sstream>
 #include "spdlog/sinks/ostream_sink.h"
 #include "SLSLog.hpp"
@@ -17,16 +18,40 @@ TEST_CASE("malformed handshakes leave the entire publisher authorization log bur
     logger->set_pattern("%v");
     spdlog::set_default_logger(logger);
 
+    sls_malformed_id_tick(0);
+    sockaddr_in peer{};
+    peer.sin_family = AF_INET;
     // One listener warning and two pinned libsrt warnings per rejected ID.
     for (int i = 0; i < 20; ++i)
     {
-        CHECK(sls_publisher_listen_callback(nullptr, socket, 5, nullptr, "missing") == -1);
+        peer.sin_addr.s_addr = htonl(i == 19 ? 0xc0000201 : 0xc0000202);
+        peer.sin_port = htons(5000 + i);
+        CHECK(sls_publisher_listen_callback(nullptr, socket, 5, reinterpret_cast<sockaddr *>(&peer), "missing") == -1);
         sls_libsrt_log_handler(nullptr, 4, nullptr, 0, nullptr,
                                "@42:newConnection: connection rejected due to: INTERNAL REJECTION - ERROR:PREDEFINED:400");
         sls_libsrt_log_handler(nullptr, 4, nullptr, 0, nullptr,
                                "processConnectRequest: rsp(REJECT): 2400 - Application-defined rejection reason");
     }
     const auto malformed = output.str();
+    output.str("");
+    CHECK(std::count(malformed.begin(), malformed.end(), '\n') == 15);
+    CHECK(malformed.find("192.0.2.2:5004") != std::string::npos);
+    CHECK(malformed.find("missing") == std::string::npos);
+    CHECK(sls_get_log_health().suppressed_refusals == 45);
+    sls_malformed_id_tick(9999);
+    CHECK(output.str().empty());
+    sls_malformed_id_tick(10000);
+    CHECK(output.str() == "[listener] Malformed stream ID summary | refused=20 top_ip=192.0.2.2\n");
+    output.str("");
+
+    // A continuing flood gets no fresh burst. The final partial interval
+    // needs no more callbacks, even after the bounded peer table fills.
+    for (int i = 1; i <= 10; ++i)
+        CHECK_FALSE(sls_malformed_id_log_allowed(("192.0.2." + std::to_string(i)).c_str()));
+    sls_malformed_id_tick(20000);
+    sls_malformed_id_tick(30000);
+    CHECK(output.str() == "[listener] Malformed stream ID summary | refused=10 last_ip=192.0.2.10\n");
+    CHECK(sls_malformed_id_log_allowed("::1"));
     output.str("");
     for (int i = 0; i < 50; ++i)
         SLS_REFUSAL_LOG(SLSSecurityEvent::AUTH_REFUSAL, error, "publisher http refused, status={}", 403);

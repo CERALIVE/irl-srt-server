@@ -252,6 +252,12 @@ jq -e 'select(.event == "flood") | .attempts == 1600 and .connected == 0' "$WORK
 logging_field '.logging | .securityEvents.admissionRefusals >= 1000 and .suppressedRefusals > 0 and
     .droppedMessages == 0 and .securityDroppedMessages == 0' ||
     fail "[g] missing refusals, no suppression or queue loss: $(logging)"
+refused="$(stats | jq '.logging.securityEvents.admissionRefusals')"
+summary_complete() {
+    awk -F'refused=' -v expected="$refused" '/Malformed stream ID summary/ {total += $2}
+        END {exit total != expected}' "$SERVER_LOG"
+}
+wait_until 15 summary_complete || fail "[g] watchdog did not report $refused refusals after the flood"
 stop_sls
 grep -Eq 'Malformed stream ID \| peer=(127\.0\.0\.1|\[::ffff:127\.0\.0\.1\]):[1-9][0-9]*' "$SERVER_LOG" ||
     fail "[g] no refusal with caller address and port"
@@ -262,7 +268,9 @@ fi
 budget="$(awk -v start="$started" -v end="$finished" 'BEGIN {print 51 + int(20 * (end - start))}')"
 lines="$(grep -Eic 'Malformed stream ID|\[libsrt\].*reject|newConnection: connection rejected due to:|processConnectRequest: rsp\(REJECT\)' "$SERVER_LOG")"
 (( lines <= budget )) || fail "[g] $lines refusal lines exceeded the shared budget of $budget"
-pass "[g] malformed handshakes produced $lines refusal lines within a budget of $budget"
+summaries="$(grep -Ec 'Malformed stream ID summary .*top_ip=(::ffff:)?127\.0\.0\.1$' "$SERVER_LOG")"
+(( summaries >= 1 && lines == 15 + summaries )) || fail "[g] expected 15 details plus periodic summaries"
+pass "[g] $refused refusals produced $lines lines including $summaries summaries"
 
 for log in "$WORKDIR"/stderr-*.log; do
     grep -Eq "$SANITIZER_PATTERN" "$log" && { cat "$log" >&2; fail "sanitizer finding in $(basename "$log")"; }

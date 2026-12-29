@@ -46,6 +46,29 @@ start_sls_on() {
 logging() { stats | jq -c '.logging'; }
 logging_field() { stats | jq -e "$1" >/dev/null 2>&1; }
 
+# Stop before the first watchdog deadline. The second peer gets no detail
+# lines, so only the exit summary can identify it.
+SERVER_LOG="$WORKDIR/early-exit.log"
+start_sls "$CONF"
+for peer in 1 2; do
+    count=5
+    if (( peer == 2 )); then count=1; fi
+    timeout 5 "$SLS_E2E_READER" --port "$PLAY_PORT" --bind-addr "127.0.0.$peer" \
+        --streamid bad/EXITprivateMarker --flood "$count" --sockets 1 \
+        >"$WORKDIR/exit-$peer.events" 2>"$WORKDIR/stderr-exit-$peer.log" || fail "exit caller failed"
+    jq -e --argjson n "$count" '.attempts == $n and .connected == 0' "$WORKDIR/exit-$peer.events" >/dev/null ||
+        fail "unexpected exit caller result"
+done
+logging_field '.logging | .securityEvents.admissionRefusals == 6 and .suppressedRefusals == 3' ||
+    fail "expected six refusals with three suppressed lines: $(logging)"
+grep -q 'Malformed stream ID summary' "$SERVER_LOG" && fail "watchdog already reported the refusals"
+stop_sls
+[[ "$(grep -c 'Malformed stream ID summary' "$SERVER_LOG")" == 1 ]] || fail "expected one summary on exit"
+grep -Eq 'Malformed stream ID summary \| refused=6 peers=(::ffff:)?127\.0\.0\.1=5,(::ffff:)?127\.0\.0\.2=1 top_ip=(::ffff:)?127\.0\.0\.1$' "$SERVER_LOG" ||
+    fail "missing exit peer counts"
+grep -qF EXITprivateMarker "$SERVER_LOG" && fail "exit caller ID leaked"
+pass "SIGTERM reported all six refusals from two peers once"
+
 stream_and_flood() {
     local tag="$1"
     cp "$WORKDIR/in.ts" "$WORKDIR/in-$tag.ts"
@@ -252,7 +275,14 @@ jq -e 'select(.event == "flood") | .attempts == 1600 and .connected == 0' "$WORK
 logging_field '.logging | .securityEvents.admissionRefusals >= 1000 and .suppressedRefusals > 0 and
     .droppedMessages == 0 and .securityDroppedMessages == 0' ||
     fail "[g] missing refusals, no suppression or queue loss: $(logging)"
+refused="$(stats | jq '.logging.securityEvents.admissionRefusals')"
+summary_complete() {
+    awk -F'refused=' -v expected="$refused" '/Malformed stream ID summary/ {total += $2}
+        END {exit total != expected}' "$SERVER_LOG"
+}
+wait_until 15 summary_complete || fail "[g] watchdog did not report $refused refusals after the flood"
 stop_sls
+summary_complete || fail "[g] shutdown changed the total after the watchdog reported it"
 grep -Eq 'Malformed stream ID \| peer=(127\.0\.0\.1|\[::ffff:127\.0\.0\.1\]):[1-9][0-9]*' "$SERVER_LOG" ||
     fail "[g] no refusal with caller address and port"
 if grep -qF 'FLOODprivateMarker' "$SERVER_LOG"; then
@@ -262,7 +292,9 @@ fi
 budget="$(awk -v start="$started" -v end="$finished" 'BEGIN {print 51 + int(20 * (end - start))}')"
 lines="$(grep -Eic 'Malformed stream ID|\[libsrt\].*reject|newConnection: connection rejected due to:|processConnectRequest: rsp\(REJECT\)' "$SERVER_LOG")"
 (( lines <= budget )) || fail "[g] $lines refusal lines exceeded the shared budget of $budget"
-pass "[g] malformed handshakes produced $lines refusal lines within a budget of $budget"
+summaries="$(grep -Ec 'Malformed stream ID summary .*top_ip=(::ffff:)?127\.0\.0\.1$' "$SERVER_LOG")"
+(( summaries >= 1 && lines == 15 + summaries )) || fail "[g] expected 15 details plus periodic summaries"
+pass "[g] $refused refusals produced $lines lines including $summaries summaries"
 
 for log in "$WORKDIR"/stderr-*.log; do
     grep -Eq "$SANITIZER_PATTERN" "$log" && { cat "$log" >&2; fail "sanitizer finding in $(basename "$log")"; }

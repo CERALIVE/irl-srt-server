@@ -227,6 +227,8 @@ Row count: 12.
   after accept. `tests/test_listener_handshake.cpp` covers both listener roles.
   `tests/e2e/log_resilience.sh` drives worker refusals with an unknown app
   and checks the combined peer and libsrt log budget with malformed IDs.
+  It checks that SIGTERM reports both peers before the first deadline
+  and does not repeat a summary already sent by the watchdog.
   `tests/test_log_pipeline.cpp` checks that backlog and other rejection
   warnings still reach the log when malformed IDs exhaust the budget.
   `tests/test_refusal_budget.cpp` checks that the full authorization burst
@@ -395,10 +397,11 @@ must keep every Section E test green.
 | E10 | `CSLSEpollThread::work` logged `m_th_id` while the starting thread was still storing it, a data race the TSan E2E legs report; it now logs `pthread_self()`. | `SLSEpollThread.cpp` | `tests/test_thread_races.cpp` (fails on the TSan ctest leg); local TSan runs of the Section E E2E scripts | port |
 | E11 | Cross-thread reads the server E2Es report under TSan: `m_kbitrate` and `m_state` are atomic (read by `/stats` and by a worker while the main thread uninits listeners); `get_statistics` and socket deletion share a mutex, since `/stats` read a publisher's `m_srt` while its worker deleted it; `sls_gettime_fmt` uses `localtime_r`, with `tzset()` once before any thread starts; `CSLSGroup::m_reload` is atomic, since the main thread sets it on reload while the worker reads it every pass. | `SLSRole.hpp`, `SLSRole.cpp`, `common.cpp`, `srt-live-server.cpp`, `SLSGroup.{hpp,cpp}` | `tests/test_thread_races.cpp` (fails on the TSan ctest leg); local TSan runs of the Section E E2E scripts | port |
 | E12 | Omitted player-key directives read 0, because `create_conf()` zeroes the server block: the length bounds then refused every key, `player_key_rate_limit_requests` refused every validation request and `player_key_auth_timeout` failed every lookup. `sls_player_key_settings` gives each omitted directive its documented default. | `SLSListener.hpp`, `SLSListenerConfig.cpp` | `tests/test_player_key_conf.cpp`; `tests/e2e/player_admission.sh` phase 5, whose config omits them | port |
+| E13 | Share 15 detailed lines with the C12 library warnings. For intervals with suppressed details and server refusals, queue one warning every 10 seconds or at graceful exit. Count only server refusals. List counts for the first eight addresses and the most frequent IP. On overflow keep those counts but replace the ranking with the number of unlisted refusals and the last IP seen. | `SLSLog.{hpp,cpp}`, `SLSListenerHandler.cpp`, `sls_sid.cpp` | `tests/test_refusal_budget.cpp`, `tests/e2e/log_resilience.sh` | fork-only |
 
-Row count: 12. `src/core/CMakeLists.txt` lists the new sources.
+Row count: 13. `src/core/CMakeLists.txt` lists the new sources.
 
-Section E merged in PR #28 at `b6b1ad87f8d7354cb60e06d22fc7d43240f558a2`. The
+The original Section E changes (E1 through E12) merged in PR #28 at `b6b1ad87f8d7354cb60e06d22fc7d43240f558a2`. The
 `3.2.0` minor version ships it and is released: tag `v3.2.0`, image
 `ghcr.io/ceralive/irl-srt-server:3.2.0`, digest
 `sha256:294af2a31d296b8b94c65c1fa58b2ac0cc02eac49d9fb61dc14f65b5b663ade5`.
@@ -423,9 +426,9 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/SLSListenerAuth.cpp` | C11, E3, E6 |
 | `src/core/SLSListenerConfig.cpp` | C8, C12, E3, E12 |
 | `src/core/SLSListenerCore.cpp` | A5, C8, C11, C12, E3 |
-| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C11, C12, E1, E3, E5, E6 |
-| `src/core/SLSLog.cpp` | C11, C12, E5, E6 |
-| `src/core/SLSLog.hpp` | C12, E6 |
+| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C11, C12, E1, E3, E5, E6, E13 |
+| `src/core/SLSLog.cpp` | C11, C12, E5, E6, E13 |
+| `src/core/SLSLog.hpp` | C12, E6, E13 |
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
@@ -456,7 +459,7 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/conf.hpp` | D2, E8 |
 | `src/core/constants.hpp` | C8 |
 | `src/core/sls_idle.hpp` | C1 |
-| `src/core/sls_sid.cpp` | C11, C12 |
+| `src/core/sls_sid.cpp` | C11, C12, E13 |
 | `src/core/sls_sid.hpp` | C11, C12 |
 | `src/sls.conf` | C12 |
 | `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |

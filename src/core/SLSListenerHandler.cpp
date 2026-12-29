@@ -284,7 +284,8 @@ int CSLSListener::handler()
 
     if (strlen(sid) == 0)
     {
-        SLS_MALFORMED_ID_LOG(error, "[{}] CSLSListener::handler, [{}:{:d}], fd={:d}, empty stream ID not allowed.",
+        SLS_MALFORMED_ID_LOG(peer_name, error,
+                             "[{}] CSLSListener::handler, [{}:{:d}], fd={:d}, empty stream ID not allowed.",
                              fmt::ptr(this), peer_name, peer_port, srt->libsrt_get_fd());
         srt->libsrt_close();
         delete srt;
@@ -319,15 +320,16 @@ int CSLSListener::handler()
     }
     if (!sidValid)
     {
-        SLS_MALFORMED_ID_LOG(error, "[connection:{}] Parse SID failed for {}:{}", session_id, peer_name, peer_port);
+        SLS_MALFORMED_ID_LOG(peer_name, error, "[connection:{}] Parse SID failed for {}:{}", session_id, peer_name,
+                             peer_port);
         srt->libsrt_close();
         delete srt;
         return client_count;
     }
     if (!sls_is_safe_name(host_name) || !sls_is_safe_name(app_name) || !sls_is_safe_name(stream_name))
     {
-        SLS_MALFORMED_ID_LOG(error, "[connection:{}] Refused unsafe stream ID from {}:{}", session_id, peer_name,
-                             peer_port);
+        SLS_MALFORMED_ID_LOG(peer_name, error, "[connection:{}] Refused unsafe stream ID from {}:{}", session_id,
+                             peer_name, peer_port);
         srt->libsrt_close();
         delete srt;
         return client_count;

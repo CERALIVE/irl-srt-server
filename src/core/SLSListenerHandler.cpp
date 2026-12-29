@@ -152,7 +152,12 @@ int CSLSListener::handler()
     if (fd_client < 0)
     {
         if (CSLSSrt::libsrt_lasterror() == SRT_EASYNCRCV)
-            return client_count; // the caller this was about is gone or already accepted
+        {
+            // Only would-block means empty. A caller can disappear after
+            // libsrt pops it, leaving other callers queued without a notice.
+            m_check_initial_backlog = false;
+            return client_count;
+        }
         spdlog::error("[{}] CSLSListener::handler, srt_accept failed, fd={:d}.", fmt::ptr(this), get_fd());
         CSLSSrt::libsrt_neterrno();
         return client_count;
@@ -1463,6 +1468,11 @@ int CSLSListener::finish_player_accept(CSLSSrt *srt, const std::string &app_upli
 
 void CSLSListener::on_worker_tick()
 {
+    // libsrt does not replay events queued before registration. Try one
+    // extra nonblocking accept per tick. handler takes m_mutex itself.
+    if (m_check_initial_backlog)
+        handler();
+
     // The tick now mutates listener-owned admission state, which uninit() also
     // tears down, so the two must not interleave. Bail out once the listener
     // socket is gone: everything below either touches it or admits a role into

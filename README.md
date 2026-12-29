@@ -30,6 +30,8 @@ This is CERALIVE's hard fork of [`irlserver/irl-srt-server`](https://github.com/
 
 Stock Haivision libsrt does not declare `SRTO_SRTLAPATCHES`, so this source does not compile against it. That is intended: one CI leg builds against apt libsrt and passes only when the compile fails.
 
+**Listener startup and reload.** Publishers and viewers can queue before the worker starts watching a port. The worker makes at most one extra connection check per pass until SRT reports no pending caller. If a caller leaves during acceptance, the worker keeps checking on later passes. The usual access and authorization checks still apply.
+
 **Image.** The production image is `ghcr.io/ceralive/irl-srt-server:<PROJECT_VERSION>`, where PROJECT_VERSION comes from `CMakeLists.txt`. The published version is `3.2.0`, a CERALIVE minor release for the fork-only player admission and logging changes (PR #28), published on 2026-11-07 as `ghcr.io/ceralive/irl-srt-server:3.2.0` with git tag `v3.2.0`; the previous baseline was `3.1.1`. Tags are semver and immutable; the same manifest is also tagged `sha-<commit>`. A successful publication run and both live tags resolving to its signed digest are the release receipt; `docs/IMAGE-RELEASE.md` is the procedure. The SRTLA listener's effective CERALIVE options are **118 on, 119 = 2, 120 on**.
 
 The runtime stage requires Alpine's `busybox`, `busybox-binsh` and `ssl_client` at `1.37.0-r15` or newer because the pinned base predates the fix for CVE-2026-140044.

@@ -221,6 +221,7 @@ private:
     bool m_is_publisher_listener;
     bool m_is_srtla_listener;
     bool m_is_legacy_listener;
+    bool m_check_initial_backlog{true};
     int m_port_override; // >0: bind this explicit port (set by CSLSManager)
 
     CSLSMutex m_mutex;

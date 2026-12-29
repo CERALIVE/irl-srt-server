@@ -298,11 +298,8 @@ int CSLSListener::validate_player_key(const char *player_key, char *resolved_str
     }
 
     // Cache miss: validate asynchronously so the worker is never blocked on
-    // the webhook. Reject this connection now and let the result populate the
-    // cache; the client (e.g. OBS, which reconnects automatically while a
-    // stream key is valid) hits the cache on its retry. This trades one
-    // reconnect cycle of latency on a cold key for never parking a worker
-    // thread on a slow or unreachable auth backend.
+    // the webhook. The listener holds the socket pending the result,
+    // subject to the admission limits, timeout and listener lifetime.
     start_player_key_validation(key_str, client_ip, client_port);
     return SLS_PENDING;
 }

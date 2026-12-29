@@ -213,7 +213,7 @@ because none of them corresponds to a single legacy commit.
 | C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 | C9 | pending | `fix(core): never let a worker wait in accept or read` | `src/core/SLSSrt.cpp`, `src/core/SLSListenerHandler.cpp` | fix(core) | fork-only |
 | C10 | pending | `feat(metering): report sent and retransmitted bytes per reader` | `src/core/SLSRole.cpp`, `src/core/SLSPlayerRegistry.cpp`, `src/core/SLSPlayerRegistry.hpp`, `src/core/SLSManager.cpp` | feat(metering) | fork-only |
-| C11 | pending | `fix(core): accept callers queued before listener registration` | `src/core/SLSListener.hpp`, `src/core/SLSListenerHandler.cpp` | fix(core) | fork-only |
+| C11 | pending | `fix(core): accept callers queued before listener registration` | `src/core/SLSListener.hpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerAuth.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSLog.cpp` | fix(core) | fork-only |
 
 Row count: 11.
 
@@ -224,13 +224,19 @@ Row count: 11.
   `SRT_EASYNCRCV` (nothing pending). Normal epoll handling continues.
   `SRT_ESCLOSED` can mean a caller disappeared after removal from the queue.
   That error and admission refusals do not stop the checks. This bounds work
-  per tick, not the number of ticks or the time to admission. An empty accept
-  can produce the diagnostic described in C9.
+  per tick, not the number of ticks or the time to admission. The log handler
+  forwards only the pinned fork's empty-queue diagnostic at debug instead
+  of error. Recheck that text on a pin change (`tests/test_log_pipeline.cpp`).
   `tests/test_worker_never_waits.cpp` waits for a fresh server notification
   per viewer before worker registration at startup and on a replacement
   listener. A separate case closes one real accepted socket and simulates
   `SRT_ESCLOSED` to check admission of the remaining viewer. It does not
   force the race inside libsrt or exercise a live reload signal.
+  The same suite fills the only worker slot with the listener and checks
+  that a queued publisher removes itself before its map is cleared. It
+  also holds a key lookup open across stop and reload. The listener closes
+  these sockets under its lock because they have no player role yet. The
+  later `on_event_url` handoff on reload is unchanged.
 
 - **C10.** Player rates and packet counts cannot tell how many bytes a reader
   used. The worker samples cumulative SRT bytes into the session snapshot.
@@ -286,8 +292,9 @@ Row count: 11.
   does not start. Accepted sockets inherit the option, so publisher reads do not
   wait either; the empty read was already handled. Players and relays set it
   themselves. An empty accept takes the event back, so the worker does not spin.
-  libsrt itself logs each one as an error (`no pending connection available at
-  the moment`). `tests/test_worker_never_waits.cpp` covers both ports and the
+  libsrt itself reports each one as an error (`no pending connection available at
+  the moment`); see C11 for the server's debug classification.
+  `tests/test_worker_never_waits.cpp` covers both ports and the
   publisher read over real SRT sockets.
 
 - **C1 `29a1299`.** The A5/A6 ports carried the first-data probation window but

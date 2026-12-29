@@ -138,9 +138,8 @@ int CSLSListener::handler()
     struct in6_addr peer_addr6_raw = in6addr_any;
     int client_count = 0;
 
-    // Accepts take the lock uninit_for_reload() holds while it hands off the
-    // pending players and closes this listener, so an accepted player is
-    // either handed off with the others or never accepted.
+    // Reload takes the same lock to close unresolved key lookups and hand
+    // off players already waiting for their on_event_url verdict.
     CSLSLock listener_lock(&m_mutex);
     if (m_srt == nullptr || is_invalid())
         return SLS_OK;
@@ -603,8 +602,8 @@ int CSLSListener::handler()
             // the accepted socket open (deferred accept) instead of rejecting,
             // so a one-shot client that does not auto-reconnect (VLC, ffplay)
             // still gets in once the validation resolves. The worker completes
-            // or closes it in drive_pending_player_connections. srt ownership
-            // transfers to the pending list on success below.
+            // or closes it in drive_pending_player_connections. The pending
+            // list owns the socket until then or until listener teardown.
             if (m_pending_player_connections.size() >= MAX_PENDING_PLAYER_CONNECTIONS)
             {
                 SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,

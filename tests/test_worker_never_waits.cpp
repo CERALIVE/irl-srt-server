@@ -4,13 +4,17 @@
 #include <chrono>
 #include <functional>
 #include <future>
+#include <sstream>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "httplib.h"
+#include "AsyncHttpClient.hpp"
 #include "SLSGroup.hpp"
 #include "publisher_path.hpp"
 #include "sls_sid.hpp"
+#include "spdlog/sinks/ostream_sink.h"
 
 // One worker serves many streams, so no SRT call it makes may wait for a peer.
 
@@ -20,6 +24,7 @@ using Clock = std::chrono::steady_clock;
 
 thread_local SRTSOCKET publisher_listener = SRT_INVALID_SOCK;
 thread_local SRTSOCKET player_listener = SRT_INVALID_SOCK;
+thread_local SRTSOCKET accepted_player = SRT_INVALID_SOCK;
 thread_local bool drop_next_player = false;
 thread_local bool closed_during_accept = false;
 
@@ -76,6 +81,8 @@ extern "C" SRTSOCKET __wrap_srt_accept(SRTSOCKET fd, sockaddr *address, int *len
 {
     closed_during_accept = false;
     const SRTSOCKET child = __real_srt_accept(fd, address, length);
+    if (fd == player_listener && child != SRT_INVALID_SOCK)
+        accepted_player = child;
     if (!drop_next_player || fd != player_listener || child == SRT_INVALID_SOCK)
         return child;
     drop_next_player = false;
@@ -175,6 +182,105 @@ TEST_CASE("viewers connected before their listener joins the worker are admitted
         CHECK(srt_close(caller) == 0);
     manager.stop();
     previous.stop();
+}
+
+TEST_CASE("shutdown lets a queued publisher remove itself before its map is destroyed")
+{
+    PublisherPath path;
+    path.configure(" allow publish all;", false, "", 0);
+    auto *root = reinterpret_cast<sls_conf_srt_t *>(sls_conf_get_root_conf());
+    REQUIRE(root != nullptr);
+    root->worker_connections = 1; // The listener fills the only slot, regardless of housekeeping timing.
+    CSLSManager manager;
+    publisher_listener = SRT_INVALID_SOCK;
+    REQUIRE(manager.start() == SLS_OK);
+    path.poll = srt_epoll_create();
+    REQUIRE(path.poll >= 0);
+    watch_listener(path.poll, publisher_listener);
+    path.client = path.connect(AF_INET);
+    wait_for_queue(path.poll, publisher_listener);
+    manager.single_thread_handler(); // adopt the listener
+    manager.single_thread_handler(); // publish and queue its caller
+    const std::string stream = "publish/live/fixture";
+    CHECK(manager.generate_json_for_publisher(stream, 0).at("publishers").contains(stream));
+
+    // Observe synchronous removal, not just absence of a crash: clear()
+    // can leave the destroyed map's storage allocated.
+    std::ostringstream captured;
+    auto previous = spdlog::default_logger();
+    auto capture =
+        std::make_shared<spdlog::logger>("stop-capture", std::make_shared<spdlog::sinks::ostream_sink_mt>(captured));
+    capture->set_level(spdlog::level::debug);
+    spdlog::set_default_logger(capture);
+    manager.stop();
+    spdlog::set_default_logger(previous);
+    const auto log = captured.str();
+    const auto queued = log.find("release rolelist, size=1.");
+    const auto removed = log.find("CSLSMapPublisher::remove, publisher=");
+    const auto cleared = log.find("CSLSMapPublisher::clear");
+    REQUIRE(cleared != std::string::npos);
+    CHECK(queued < removed);
+    CHECK(removed < cleared);
+}
+
+TEST_CASE("listener retirement closes a viewer still waiting for a key lookup")
+{
+    bool reload = false;
+    SUBCASE("stop") {}
+    SUBCASE("reload")
+    {
+        reload = true;
+    }
+
+    std::promise<void> requested;
+    std::promise<void> release;
+    auto verdict = release.get_future();
+    bool released = false;
+    httplib::Server resolver;
+    resolver.Get("/key",
+                 [&](const httplib::Request &, httplib::Response &response)
+                 {
+                     requested.set_value();
+                     released = verdict.wait_for(std::chrono::seconds(8)) == std::future_status::ready;
+                     response.set_content(R"({"stream_id":"publish/live/fixture"})", "application/json");
+                 });
+    const int port = resolver.bind_to_any_port("127.0.0.1");
+    REQUIRE(port > 0);
+    PublisherPath path;
+    path.open(" allow play all;", false,
+              " player_key_auth_url http://127.0.0.1:" + std::to_string(port) +
+                  "/key;\n player_key_auth_timeout 10000;\n",
+              false);
+    path.client = path.connect(AF_INET, 0, "play/live/uncachedkey");
+    wait_for_queue(path.poll, player_listener);
+    auto listener = std::static_pointer_cast<CSLSListener>(path.listener);
+    accepted_player = SRT_INVALID_SOCK;
+    std::thread server([&] { resolver.listen_after_bind(); });
+    resolver.wait_until_ready();
+    listener->on_worker_tick();
+    const auto lookup = requested.get_future().wait_for(std::chrono::seconds(5));
+    const auto before = srt_getsockstate(accepted_player);
+    if (reload)
+        listener->uninit_for_reload();
+    else
+        listener->uninit();
+    const auto after = srt_getsockstate(accepted_player);
+    release.set_value();
+    resolver.stop();
+    server.join();
+
+    // Let the HTTP pool finish logging before the next fixture changes loggers.
+    const auto &http = AsyncHttpClient::instance();
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    while (http.get_tasks_running() != 0 && Clock::now() < deadline)
+        std::this_thread::yield();
+    CHECK(http.get_tasks_running() == 0);
+    REQUIRE(lookup == std::future_status::ready);
+    REQUIRE(released);
+    REQUIRE(before == SRTS_CONNECTED);
+    CHECK((after == SRTS_CLOSED || after == SRTS_NONEXIST));
+    listener->on_worker_tick();
+    CHECK(path.roles.size() == 0);
 }
 
 TEST_CASE("a caller that leaves before it is accepted does not stop the worker")

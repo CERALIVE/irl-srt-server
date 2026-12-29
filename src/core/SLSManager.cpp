@@ -712,21 +712,19 @@ int CSLSManager::stop()
     }
     m_workers.clear();
 
-    // Must run AFTER the worker loop above: workers hold raw &m_map_*[i]
-    // pointers into these vectors, so the elements outlive every worker.
-    m_map_data.clear();
-    m_map_publisher.clear();
-    m_map_puller.clear();
-    m_map_pusher.clear();
-    m_player_registry.clear();
-
-    // release rolelist
+    // Workers have stopped, but roles still awaiting pickup also borrow
+    // the maps and registry. Their uninit() removes their entries.
     if (m_list_role)
     {
         spdlog::info("[{}] CSLSManager::stop, release rolelist, size={:d}.", fmt::ptr(this), m_list_role->size());
         m_list_role->erase();
         m_list_role.reset();
     }
+    m_map_data.clear();
+    m_map_publisher.clear();
+    m_map_puller.clear();
+    m_map_pusher.clear();
+    m_player_registry.clear();
     return ret;
 }
 

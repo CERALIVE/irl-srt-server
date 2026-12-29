@@ -79,7 +79,7 @@ char default_sid[STR_MAX_LEN];
 char srt_passphrase[80];
 int srt_pbkeylen;
 int peer_idle_timeout;     // SRTO_PEERIDLETIMEO (ms) applied to accepted sockets; 0 = libsrt/fork default
-int auth_reject_cache_ttl; // negative-auth-cache TTL (seconds); 0 = default 30
+int auth_reject_cache_ttl; // Accepted for old configurations, ignored.
 // Players accepted but still waiting for their on_event_url authorization.
 // They never count against max_players_per_stream; these caps bound them.
 int player_pending_max_per_stream; // 0 = default 64, -1 = unlimited
@@ -129,17 +129,14 @@ SLS_SET_CONF(server, string, domain_player, "play domain", 1, URL_MAX_LEN - 1),
     SLS_SET_CONF(server, int, player_key_rate_limit_window, "rate limit time window (ms)", 1000, 3600000),
     SLS_SET_CONF(server, int, player_key_max_length, "maximum player key length", 1, 256),
     SLS_SET_CONF(server, int, player_key_min_length, "minimum player key length", 1, 64),
-    SLS_SET_CONF(server, string, default_sid, "default sid to use when no streamid is given", 1, STR_MAX_LEN - 1),
+    SLS_SET_CONF(server, string, default_sid, "legacy setting; callers must send a streamid", 1, STR_MAX_LEN - 1),
     SLS_SET_CONF(server, string, srt_passphrase, "listener-wide SRT passphrase (10-79 bytes; empty = no encryption)", 0,
                  79),
     SLS_SET_CONF(server, int, srt_pbkeylen, "SRT key length: 0/16/24/32 (0 = libsrt default)", 0, 32),
     SLS_SET_CONF(server, int, peer_idle_timeout,
                  "SRTO_PEERIDLETIMEO (ms) for accepted sockets; reaps dead publishers faster (0 = libsrt/fork default)",
                  0, 60000),
-    SLS_SET_CONF(
-        server, int, auth_reject_cache_ttl,
-        "negative auth cache TTL in seconds; rejects recently-failed publisher keys at the handshake (0 = default 30)",
-        0, 3600),
+    SLS_SET_CONF(server, int, auth_reject_cache_ttl, "legacy setting; ignored", 0, 3600),
     SLS_SET_CONF(server, int, player_pending_max_per_stream,
                  "max players per stream waiting for on_event_url authorization (0 = default 64, -1 = unlimited)", -1,
                  100000),

@@ -337,10 +337,12 @@ int CSLSListener::start()
         return ret;
     }
 
-    const char *listener_type =
-        m_is_srtla_listener ? "publisher-srtla" : (m_is_publisher_listener ? "publisher" : "player");
-    spdlog::info("[listener] Listener started | port={} type={} srtla_patches={}", m_port, listener_type,
-                 use_srtla_patches ? "on" : "off");
+    // libsrt refuses to install a handshake hook once the socket is listening.
+    const auto callback = m_is_publisher_listener ? sls_publisher_listen_callback : sls_player_listen_callback;
+    if (m_srt->libsrt_set_listen_callback(callback) != SLS_OK)
+    {
+        spdlog::warn("[listener] Stream ID callback registration failed, checking IDs after accept | port={}", m_port);
+    }
 
     ret = m_srt->libsrt_listen(m_back_log);
     if (SLS_OK != ret)
@@ -349,29 +351,10 @@ int CSLSListener::start()
         return ret;
     }
 
-    // Reject malformed streamids and recently-failed publisher keys during the
-    // handshake, before srt_accept and any webhook. Publisher listeners only
-    // (the DoS-relevant path); the negative cache is passed as the opaque and
-    // may be null, in which case only the format gate applies. Non-fatal: a
-    // failure here just falls back to the post-accept validation.
-    if (m_is_publisher_listener)
-    {
-        if (m_srt->libsrt_set_listen_callback(sls_publisher_listen_callback, m_auth_reject_cache.get()) != SLS_OK)
-        {
-            spdlog::warn("[listener] set_listen_callback failed | port={}", m_port);
-        }
-    }
-    else
-    {
-        // Player listeners get a format-only gate: reject malformed streamids
-        // at the handshake so a garbage-streamid flood never reaches
-        // srt_accept. No auth cache here (the player path authorizes via the
-        // player_key webhook post-accept, not the publisher negative cache).
-        if (m_srt->libsrt_set_listen_callback(sls_player_listen_callback, nullptr) != SLS_OK)
-        {
-            spdlog::warn("[listener] set_listen_callback (player) failed | port={}", m_port);
-        }
-    }
+    const char *listener_type =
+        m_is_srtla_listener ? "publisher-srtla" : (m_is_publisher_listener ? "publisher" : "player");
+    spdlog::info("[listener] Listener started | port={} type={} srtla_patches={}", m_port, listener_type,
+                 use_srtla_patches ? "on" : "off");
 
     if (sls_should_log_category(SLSLogCategory::LISTENER, spdlog::level::debug))
     {

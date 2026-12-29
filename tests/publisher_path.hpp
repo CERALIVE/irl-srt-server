@@ -107,7 +107,8 @@ struct PublisherPath
         configured = true;
     }
 
-    void open(const std::string &rules, bool bonded = false, const std::string &directives = "", bool publisher = true)
+    void open(const std::string &rules, bool bonded = false, const std::string &directives = "", bool publisher = true,
+              bool legacy = false)
     {
         configure(rules, bonded, directives, 1);
         auto *root = reinterpret_cast<sls_conf_srt_t *>(sls_conf_get_root_conf());
@@ -121,6 +122,8 @@ struct PublisherPath
         pending->set_map_pusher(&pushers);
         pending->set_map_data("publish/live", &data);
         pending->set_listener_type(publisher);
+        if (legacy)
+            pending->set_legacy_mode(true);
         if (bonded)
             pending->set_srtla_mode(true);
         pending->set_port_override(port);

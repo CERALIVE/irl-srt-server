@@ -16,6 +16,8 @@
 #      it drops, and exits.
 #   F. stdout and stderr share one pipe whose reader stops as the drain
 #      begins: the drop report must not block exit either.
+#   G. Malformed handshakes never connect. Their peer warnings and libsrt
+#      diagnostics together stay within the malformed ID budget.
 # Every wait is bounded: a hang fails the phase instead of the CI job.
 E2E_NAME=LOG-RESILIENCE
 source "$(dirname "$0")/lib_e2e.sh"
@@ -51,9 +53,10 @@ stream_and_flood() {
     wait_until 15 publisher_live "$STREAM_KEY" || fail "[$tag] publisher never went live"
     start_reader "reader-$tag" --streamid play/live/resilience --duration-ms 120000
     wait_until 10 reader_at_least "reader-$tag" 0 65536 || fail "[$tag] reader received no media"
-    # Junk handshakes: each one is accepted, logs several debug lines and a
-    # refusal, then is closed.
-    "$SLS_E2E_READER" --port "$PLAY_PORT" --streamid "junk-$tag" --flood 400 --sockets 4 \
+    # An unknown publishing app passes the format gate and costs exactly
+    # one worker refusal. Wrong-port calls count twice, malformed IDs never
+    # reach the worker.
+    "$SLS_E2E_READER" --port "$PUB_PORT" --streamid "publish/unknown/junk-$tag" --flood 400 --sockets 4 \
         >"$WORKDIR/flood-$tag.events" 2>&1 &
     FLOOD_PID=$!
     CHILD_PIDS+=("$FLOOD_PID")
@@ -71,6 +74,8 @@ stream_and_flood() {
     kill -0 "$SERVER_PID" 2>/dev/null || fail "[$tag] srt_server died"
     attempts="$(jq -r 'select(.event == "flood") | .attempts' "$WORKDIR/flood-$tag.events")"
     (( attempts >= 1000 )) || fail "[$tag] the flood made only $attempts handshakes"
+    jq -e 'select(.event == "flood") | .connected >= 1000' "$WORKDIR/flood-$tag.events" >/dev/null ||
+        fail "[$tag] fewer than 1000 handshakes completed"
 }
 
 # --- A. stdout blocked ---
@@ -118,7 +123,7 @@ mkfifo "$WORKDIR/exit.fifo"
 exec 9<>"$WORKDIR/exit.fifo"
 start_sls_on "$WORKDIR/exit.fifo" "$WORKDIR/stderr-c.log"
 status=0
-timeout 60 "$SLS_E2E_READER" --port "$PLAY_PORT" --streamid junk-c --flood 200 --sockets 4 >/dev/null 2>&1 || status=$?
+timeout 60 "$SLS_E2E_READER" --port "$PUB_PORT" --streamid publish/unknown/junk-c --flood 200 --sockets 4 >/dev/null 2>&1 || status=$?
 (( status != 124 )) || fail "[c] the junk flood never finished: SLS stopped taking handshakes"
 wait_until 10 logging_field '.logging.sinkStalled == true' || fail "[c] the sink never stalled: $(logging)"
 pid="$SERVER_PID"
@@ -183,7 +188,7 @@ SERVER_PID=$!
 wait_until 10 curl -fsS "$HTTP/healthz" -o /dev/null || fail "[e] srt_server control plane did not come up"
 wait_listening "$CONF"
 status=0
-timeout 60 "$SLS_E2E_READER" --port "$PLAY_PORT" --streamid junk-e --flood 50 --sockets 2 >/dev/null 2>&1 || status=$?
+timeout 60 "$SLS_E2E_READER" --port "$PUB_PORT" --streamid publish/unknown/junk-e --flood 50 --sockets 2 >/dev/null 2>&1 || status=$?
 (( status != 124 )) || fail "[e] the junk flood never finished: SLS stopped taking handshakes"
 pid="$SERVER_PID"
 SERVER_PID=""
@@ -215,7 +220,7 @@ assert_ports_free "$CONF"
 SERVER_PID=$!
 wait_until 10 curl -fsS "$HTTP/healthz" -o /dev/null || fail "[f] srt_server control plane did not come up"
 wait_listening "$CONF"
-timeout 60 "$SLS_E2E_READER" --port "$PLAY_PORT" --streamid junk-f --flood 2000 --sockets 4 >/dev/null 2>&1 &
+timeout 60 "$SLS_E2E_READER" --port "$PUB_PORT" --streamid publish/unknown/junk-f --flood 2000 --sockets 4 >/dev/null 2>&1 &
 FLOOD_PID=$!
 CHILD_PIDS+=("$FLOOD_PID")
 refused="$(stats | jq '.logging.securityEvents.admissionRefusals')"
@@ -234,6 +239,30 @@ stop_children
 exec 4>&-
 wait_until 10 process_gone "$READER_PID" || fail "[f] the pipe's reader never saw end-of-file"
 pass "[f] SLS exited within the bound with stdout and stderr on one pipe that stalled as the drain began"
+
+# --- G. malformed IDs, with both output streams captured and drained ---
+SERVER_LOG="$WORKDIR/malformed.log"
+start_sls "$CONF"
+started="$(awk '{print $1}' /proc/uptime)"
+timeout 60 "$SLS_E2E_READER" --port "$PLAY_PORT" --streamid 'bad/FLOODprivateMarker' --flood 400 --sockets 4 \
+    >"$WORKDIR/malformed.events" 2>"$WORKDIR/stderr-g.log" || fail "[g] malformed flood failed"
+finished="$(awk '{print $1}' /proc/uptime)"
+jq -e 'select(.event == "flood") | .attempts == 1600 and .connected == 0' "$WORKDIR/malformed.events" >/dev/null ||
+    fail "[g] expected 1600 attempts and no completed handshake"
+logging_field '.logging | .securityEvents.admissionRefusals >= 1000 and .suppressedRefusals > 0 and
+    .droppedMessages == 0 and .securityDroppedMessages == 0' ||
+    fail "[g] missing refusals, no suppression or queue loss: $(logging)"
+stop_sls
+grep -Eq 'Malformed stream ID \| peer=(127\.0\.0\.1|\[::ffff:127\.0\.0\.1\]):[1-9][0-9]*' "$SERVER_LOG" ||
+    fail "[g] no refusal with caller address and port"
+if grep -qF 'FLOODprivateMarker' "$SERVER_LOG"; then
+    fail "[g] malformed stream ID leaked into logs"
+fi
+# /proc/uptime is truncated to hundredths. Round the refill up by one line.
+budget="$(awk -v start="$started" -v end="$finished" 'BEGIN {print 51 + int(20 * (end - start))}')"
+lines="$(grep -Eic 'Malformed stream ID|\[libsrt\].*reject|newConnection: connection rejected due to:|processConnectRequest: rsp\(REJECT\)' "$SERVER_LOG")"
+(( lines <= budget )) || fail "[g] $lines refusal lines exceeded the shared budget of $budget"
+pass "[g] malformed handshakes produced $lines refusal lines within a budget of $budget"
 
 for log in "$WORKDIR"/stderr-*.log; do
     grep -Eq "$SANITIZER_PATTERN" "$log" && { cat "$log" >&2; fail "sanitizer finding in $(basename "$log")"; }

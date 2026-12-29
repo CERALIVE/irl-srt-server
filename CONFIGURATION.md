@@ -105,7 +105,11 @@ The fork ships a redesigned logging system designed to keep log volume sane on I
 
 Every log line passes through one redacting sink before it reaches stdout or `log_file`, so credentials never leave the process, whichever call site printed them: values of `k`, `key`, `player_key` and `token` query parameters (also URL encoded), the value after the `cl_live_`, `cl_out_`, `hob_`, `pvw_`, `sbr_`, `opush_` and `ipush_` prefixes, the `play/r/<credential>` reader slot, the `/admission/<secret>` and `/sls/player-key/<secret>` path segments, quoted values after a word ending in `key`, and, as literals, the configured `on_event_url`, `player_key_auth_url` and `stat_post_url` paths, `api_keys` and `srt_passphrase`. Relay ids, app and stream names and peer addresses are kept.
 
-Logging is asynchronous: lines are queued for background threads, and when a queue is full the oldest line is dropped and counted (`/stats` `logging.droppedMessages`). A stdout pipe nobody reads, a slow FIFO consumer or a hung disk therefore costs log lines, never media worker time. Security events (authorization and admission refusals, kicks, admin disconnects) use their own queue and are also counted exactly. Unauthenticated refusal lines share one budget (burst 50, then 20 lines/s); the excess is counted and summarised every 10 s. `SIGPIPE` is ignored, so a closed stdout does not stop the server. libsrt's own messages go through the same queues, as `[libsrt]` lines at SLS's `log_level` on SLS's sinks (stdout and `log_file`), instead of straight to stderr. At exit the queues get at most 2 s to drain; if a sink is still blocked, the remaining lines are dropped and their count is written to stderr if it takes the line within 0.5 s, through a non-blocking write, so exit takes at most 2.5 s past shutdown. A stderr that is a regular file gets no such line, since a non-blocking write cannot bound regular-file I/O. The operational queue holds 8192 lines; the `SLS_LOG_QUEUE_SIZE` environment variable (16 to 1048576) overrides it.
+Logging is asynchronous: lines are queued for background threads, and when a queue is full the oldest line is dropped and counted (`/stats` `logging.droppedMessages`). A stdout pipe nobody reads, a slow FIFO consumer or a hung disk therefore costs log lines, never media worker time. Security events (authorization and admission refusals, kicks, admin disconnects) use their own queue and are also counted exactly.
+
+Malformed stream IDs and all other refusals have separate process-wide log budgets. Each allows 50 lines initially, then 20 lines/s. Together they allow up to 100 lines initially, then 40 lines/s. This is not a limit on all server output. The server counts excess lines from both budgets together and summarises them every 10 s.
+
+`SIGPIPE` is ignored, so a closed stdout does not stop the server. libsrt's own messages go through the same queues, as `[libsrt]` lines at SLS's `log_level` on SLS's sinks (stdout and `log_file`), instead of straight to stderr. At exit the queues get at most 2 s to drain; if a sink is still blocked, the remaining lines are dropped and their count is written to stderr if it takes the line within 0.5 s, through a non-blocking write, so exit takes at most 2.5 s past shutdown. A stderr that is a regular file gets no such line, since a non-blocking write cannot bound regular-file I/O. The operational queue holds 8192 lines; the `SLS_LOG_QUEUE_SIZE` environment variable (16 to 1048576) overrides it.
 
 ## Per server scope (`srt { server { ... } } }`)
 
@@ -143,11 +147,39 @@ These run during the SRT crypto handshake on every accepted connection (publishe
 
 ### Streamid routing
 
+All ports require a stream ID such as `publish/live/feed` or
+`#!::h=publish,sls_app=live,r=feed`. A bare ID can include a token such as
+`publish/r/relay1?k=cl_live_example`. Use the bare form for tokens: the
+structured parser skips fields containing a second `=`. Pass the decoded ID
+to SRT, not literal percent escapes. When the listener hook detects a missing
+or malformed ID in an SRT v5 handshake, it returns `SRT_REJX_BAD_REQUEST`
+(1400) before any webhook runs. Packets rejected by SRT itself can fail
+earlier. Direct, bonded, player and shared `listen` ports all check only
+the format at this point. Authorization still runs after connection.
+A publisher webhook denial closes that attempt without blocking a retry.
+
+If SRT cannot install the handshake check at startup or on reload, the
+server logs a warning with the port and keeps listening. On that port,
+a malformed ID can complete the handshake, but the worker closes the
+connection after accept, before authorization.
+
+Each format refusal counts once in `/stats`. The warning gives the peer
+address and port, not the ID. The warning, the two libsrt warnings for
+reason 1400 and post-accept format refusals share the malformed ID budget.
+They cannot spend the budget for authorization failures such as HTTP 403.
+Other libsrt warnings, including a full listener backlog, use neither budget.
+Behind SRTLA the peer is the bonding receiver, not the original device.
+
+Unlike a close after connection, a handshake refusal can end a client's
+reconnect attempts. Cerastream treats 1400 as permanent during
+reconnect. SRTLA counts any handshake refusal as a failure, as it does a
+shutdown before the first SRT ACK.
+
 | Directive | Type | Default | Notes |
 |---|---|---|---|
 | `domain_player` | string | (required) | Domain segment used in the player streamid (`<domain_player>/<app>/<stream>`). |
 | `domain_publisher` | string | (required) | Domain segment used in the publisher streamid. |
-| `default_sid` | string | (unset) | Default streamid to use when the encoder omits one. |
+| `default_sid` | string | (unset) | Accepted for configuration compatibility. Does not replace a missing stream ID. |
 
 The pair `domain_publisher` / `app_publisher` must not equal `domain_player` / `app_player` in the same server block.
 
@@ -156,7 +188,7 @@ The pair `domain_publisher` / `app_publisher` must not equal `domain_player` / `
 | Directive | Type | Default | Notes |
 |---|---|---|---|
 | `on_event_url` | url | (unset) | HTTP endpoint called on publisher and player connect / close. Callback shape: `?on_event=on_connect\|on_close&role_name=&srt_url=<stream_url>&remote_ip=&remote_port=`; player callbacks add `&session_id=<sessionId>&boot_epoch=<bootEpoch>`, the identity `/disconnect-player` takes (see Control endpoints). The publish auth response may include a `pushTargets` array that drives per publisher push destinations (see below). A player is held by its listener, unsent and outside any worker, until its `on_connect` call answers 200; the answer may carry `{"reserved": true}` (see `worker_reserved_connections`). A player refused at that point for the player limit gets `on_close`, because its `on_connect` was authorized. A `SIGHUP` reload does not drop a player still waiting for its answer: a worker of the retiring generation finishes its admission, and it gets exactly one `on_close` if it was authorized. |
-| `auth_reject_cache_ttl` | int (seconds) | `30` | Negative auth cache TTL. A publisher streamid whose `on_event_url` lookup returns non 200 is remembered for this many seconds; subsequent attempts with the same canonical streamid are rejected at the SRT handshake (no accept, no webhook). `0` falls back to the 30 second default. Mitigates streamid rotating DoS. |
+| `auth_reject_cache_ttl` | int (0 to 3600) | ignored | Accepted for compatibility with existing configurations. Has no effect. |
 
 ### Pending players
 

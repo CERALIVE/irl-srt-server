@@ -213,9 +213,24 @@ because none of them corresponds to a single legacy commit.
 | C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 | C9 | pending | `fix(core): never let a worker wait in accept or read` | `src/core/SLSSrt.cpp`, `src/core/SLSListenerHandler.cpp` | fix(core) | fork-only |
 | C10 | pending | `feat(metering): report sent and retransmitted bytes per reader` | `src/core/SLSRole.cpp`, `src/core/SLSPlayerRegistry.cpp`, `src/core/SLSPlayerRegistry.hpp`, `src/core/SLSManager.cpp` | feat(metering) | fork-only |
-| C11 | pending | `fix(core): accept callers queued before listener registration` | `src/core/SLSListener.hpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerAuth.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSLog.cpp`, `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp` | fix(core) | fork-only |
+| C11 | pending | `fix(core): accept callers queued before listener registration` | `src/core/SLSListener.hpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerAuth.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSLog.cpp`, `src/core/conf.cpp`, `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp` | fix(core) | fork-only |
+| C12 | pending | `fix(core): install stream ID checks before listening` | `src/core/CMakeLists.txt`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListener.hpp`, `src/core/SLSLog.cpp`, `src/core/SLSLog.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSManager.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/auth_reject_cache.cpp` (deleted), `src/core/auth_reject_cache.hpp` (deleted), `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp`, `src/sls.conf` | fix(core) | fork-only |
 
-Row count: 11.
+Row count: 12.
+
+- **C12.** The pinned libsrt refuses hooks installed after listen and reserves
+  internal reject codes for itself. Register before listen and use application
+  reason 1400 for malformed IDs on HSv5. If registration fails, warn and keep
+  listening with post-accept validation. `tests/test_listener_fallback.cpp`
+  covers startup and reload. Remove the unused publisher denial cache and its unit tests, keeping
+  the old setting as a no-op. A denial can be temporary. Authorization stays
+  after accept. `tests/test_listener_handshake.cpp` covers both listener roles.
+  `tests/e2e/log_resilience.sh` drives worker refusals with an unknown app
+  and checks the combined peer and libsrt log budget with malformed IDs.
+  `tests/test_log_pipeline.cpp` checks that backlog and other rejection
+  warnings still reach the log when malformed IDs exhaust the budget.
+  `tests/test_refusal_budget.cpp` checks that the full authorization burst
+  remains available after a flood of all three malformed ID warnings.
 
 - **C11.** At startup and after a configuration reload, a new listener can
   receive callers before its worker registers with epoll. The pinned libsrt
@@ -373,7 +388,7 @@ must keep every Section E test green.
 | E3 | Authorized-only `max_players_per_stream`. A player waiting for `on_event_url` is held by its listener, outside the workers, and admitted atomically against the limit when authorization resolves; pending caps per stream (default 64) and per peer IP (off by default; see the HARD RULES per-source-IP limiter rule), loopback exempt unless `player_pending_count_loopback`. Internal readers (a resolver `internal_class` whose `bound_peer` is the connection's own address, or loopback; the resolver lookup carries `remote_ip` and `remote_port`, and its answer is cached per key and peer) are classed before the caps and have their own pending budget; a reserved key's grant is bound to its peer, one pending grant per key and at most 4 per peer; a public player's authorization request runs on its own HTTP pool, so a pending public flood cannot delay internal readers' lookups and authorizations. A reload hands the players still waiting for their verdict to the workers in the same locked step that closes the listener (accepts take that lock too), keeping an internal reader's reserved worker slot; the workers finish their admission, and one not yet adopted (its peer may have left) has its verdict read in the backlog, which keeps a retired worker up until it is in, so each authorized one gets one `on_close`. | `SLSPlayerRegistry.{hpp,cpp}`, `SLSListener.hpp`, `SLSListenerAuth.cpp`, `SLSListenerConfig.cpp`, `SLSListenerCore.cpp`, `SLSListenerHandler.cpp`, `SLSPlayer.{hpp,cpp}`, `SLSRole.{hpp,cpp}`, `SLSRoleList.{hpp,cpp}`, `SLSGroup.cpp`, `SLSManager.cpp`, `AsyncHttpClient.{hpp,cpp}` | `tests/test_player_registry.cpp`, `tests/test_dispatch.cpp`, `tests/e2e/player_admission.sh`, `tests/e2e/reload_under_load.sh` | fork-only |
 | E4 | `worker_reserved_connections`: worker slots unreserved players cannot take; the authorization webhook reserves a player with `{"reserved": true}`. | `SLSGroup.{hpp,cpp}`, `SLSRoleList.{hpp,cpp}`, `SLSPlayer.{hpp,cpp}`, `SLSRole.{hpp,cpp}`, `SLSManager.{hpp,cpp}` | `tests/test_dispatch.cpp`, `tests/e2e/player_admission.sh` | fork-only |
 | E5 | In-process credential redaction in the root log sink, plus literal secrets from the loaded config. The connect lines of a player-key streamid no longer print the key. | `SLSLogRedact.{hpp,cpp}`, `SLSLogSink.hpp`, `SLSLog.cpp`, `SLSManager.cpp`, `SLSListenerHandler.cpp` | `tests/test_log_redact.cpp`, `tests/test_log_pipeline.cpp`, `tests/e2e/log_scan.sh` (every level) | fork-only |
-| E6 | Non-blocking logging: async loggers with overrun-oldest queues, a separate security queue, exact security-event counters, one refusal-line budget, stall detection, `/stats` `logging`. Refusal sites log through `SLS_REFUSAL_LOG`. The root sink's child list is copy-on-write, so a reload adding the log file never waits on a blocked write. libsrt's own lines go through the async loggers (`srt_setloghandler`): written to `std::cerr` they flushed the tied stdout from inside `srt_accept` under libsrt's global lock, and a blocked stdout froze the listener. Exit drains the queues for at most 2 s, then drops the rest and reports the count through a non-blocking write of at most 0.5 s, skipped for a regular-file stderr. | `SLSLog.{hpp,cpp}`, `SLSLogSink.hpp`, `SLSSrt.cpp`, `SLSRole.cpp`, `SLSListenerAuth.cpp`, `SLSListenerHandler.cpp`, `SLSManager.cpp`, `srt-live-server.cpp` | `tests/test_log_pipeline.cpp`, `tests/e2e/log_resilience.sh` | fork-only |
+| E6 | Non-blocking logging: async loggers with overrun-oldest queues, a separate security queue, exact security-event counters, stall detection, `/stats` `logging`. `SLS_MALFORMED_ID_LOG` shares its budget with the two C12 library warnings, separate from `SLS_REFUSAL_LOG`. The root sink's child list is copy-on-write, so a reload adding the log file never waits on a blocked write. libsrt's own lines go through the async loggers (`srt_setloghandler`): written to `std::cerr` they flushed the tied stdout from inside `srt_accept` under libsrt's global lock, and a blocked stdout froze the listener. Exit drains the queues for at most 2 s, then drops the rest and reports the count through a non-blocking write of at most 0.5 s, skipped for a regular-file stderr. | `SLSLog.{hpp,cpp}`, `SLSLogSink.hpp`, `SLSSrt.cpp`, `SLSRole.cpp`, `SLSListenerAuth.cpp`, `SLSListenerHandler.cpp`, `SLSManager.cpp`, `srt-live-server.cpp` | `tests/test_log_pipeline.cpp`, `tests/test_refusal_budget.cpp`, `tests/e2e/log_resilience.sh` | fork-only |
 | E7 | `SIGPIPE` ignored, so a closed stdout no longer stops the server; a blocked stdout no longer hangs exit. | `srt-live-server.cpp` | `tests/e2e/log_resilience.sh` | fork-only |
 | E8 | Typed release of the config tree. `sls_conf_release` deleted every node through `sls_conf_base_t *`: a new-delete-type-mismatch that also skipped the `std::vector` members' destructors, so every ASan server shutdown aborted. Each block now registers a `destroy_fn` that deletes through its concrete type. | `conf.hpp`, `conf.cpp` | `tests/test_conf_release.cpp`; the ASan legs of the Section E E2E scripts | port |
 | E9 | Retiring a reloaded manager's workers. `CSLSManager::check_invalid` cached `end()` before erasing, so when two workers had exited by the same pass the second was deleted twice and `erase()` ran on `end()`; `reload_under_load.sh` aborted with "double free or corruption". The loop is now `sls_retire_exited`. | `SLSManager.hpp`, `SLSManager.cpp` | `tests/test_worker_retire.cpp`, `tests/e2e/reload_under_load.sh` | port |
@@ -391,31 +406,31 @@ Section E merged in PR #28 at `b6b1ad87f8d7354cb60e06d22fc7d43240f558a2`. The
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists forty-five files. The union of the `Port @ main`
+lists forty-eight files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same forty-five:
+C, D and E, restricted to `src/`, is the same forty-eight:
 
 | File | Recorded by |
 |------|-------------|
 | `src/core/AsyncHttpClient.cpp` | A3, C2, E3 |
 | `src/core/AsyncHttpClient.hpp` | E3 |
-| `src/core/CMakeLists.txt` | E (new sources) |
+| `src/core/CMakeLists.txt` | C12, E (new sources) |
 | `src/core/SLSEpollThread.cpp` | E10 |
 | `src/core/SLSGenerationSet.hpp` | E2 |
 | `src/core/SLSGroup.cpp` | C7, D2, E3, E4, E11 |
 | `src/core/SLSGroup.hpp` | C7, E4, E11 |
-| `src/core/SLSListener.hpp` | A5, C8, C11, E3, E12 |
-| `src/core/SLSListenerAuth.cpp` | E3, E6 |
-| `src/core/SLSListenerConfig.cpp` | C8, E3, E12 |
-| `src/core/SLSListenerCore.cpp` | A5, C8, E3 |
-| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C11, E1, E3, E5, E6 |
-| `src/core/SLSLog.cpp` | E5, E6 |
-| `src/core/SLSLog.hpp` | E6 |
+| `src/core/SLSListener.hpp` | A5, C8, C11, C12, E3, E12 |
+| `src/core/SLSListenerAuth.cpp` | C11, E3, E6 |
+| `src/core/SLSListenerConfig.cpp` | C8, C12, E3, E12 |
+| `src/core/SLSListenerCore.cpp` | A5, C8, C11, C12, E3 |
+| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C11, C12, E1, E3, E5, E6 |
+| `src/core/SLSLog.cpp` | C11, C12, E5, E6 |
+| `src/core/SLSLog.hpp` | C12, E6 |
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
-| `src/core/SLSManager.cpp` | C7, C8, C10, E1, E2, E3, E4, E5, E6, E9 |
-| `src/core/SLSManager.hpp` | E1, E2, E4, E9 |
+| `src/core/SLSManager.cpp` | C7, C8, C10, C11, C12, E1, E2, E3, E4, E5, E6, E9 |
+| `src/core/SLSManager.hpp` | C12, E1, E2, E4, E9 |
 | `src/core/SLSMapData.cpp` | C8 |
 | `src/core/SLSMapData.hpp` | C8 |
 | `src/core/SLSMapPublisher.cpp` | C8 |
@@ -428,19 +443,22 @@ C, D and E, restricted to `src/`, is the same forty-five:
 | `src/core/SLSPublisher.hpp` | A1, C8 |
 | `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
-| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, E1, E3, E6, E11 |
-| `src/core/SLSRole.hpp` | A3, C5, C7, C8, D2, E1, E3, E4, E11 |
+| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, C12, E1, E3, E4, E6, E11 |
+| `src/core/SLSRole.hpp` | A3, C5, C7, C8, C12, D2, E1, E3, E4, E11 |
 | `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | C9, E6 |
 | `src/core/TSFileTimeReader.cpp` | A7 |
+| `src/core/auth_reject_cache.cpp` | C12 |
+| `src/core/auth_reject_cache.hpp` | C12 |
 | `src/core/common.cpp` | D2, E11 |
-| `src/core/conf.cpp` | D2, E8 |
+| `src/core/conf.cpp` | C11, D2, E8 |
 | `src/core/conf.hpp` | D2, E8 |
 | `src/core/constants.hpp` | C8 |
 | `src/core/sls_idle.hpp` | C1 |
-| `src/core/sls_sid.cpp` | C11 |
-| `src/core/sls_sid.hpp` | C11 |
+| `src/core/sls_sid.cpp` | C11, C12 |
+| `src/core/sls_sid.hpp` | C11, C12 |
+| `src/sls.conf` | C12 |
 | `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on

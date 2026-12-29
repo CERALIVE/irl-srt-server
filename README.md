@@ -52,6 +52,14 @@ Both image workflows run `scripts/verify-image-libsrt.sh` with a minimal SRTLA p
 
 **Relay pushers.** An asynchronous connect is not ready for media until its socket is `SRTS_CONNECTED`. While `SRTS_CONNECTING`, the pusher yields to the existing worker tick without draining the publisher ring. Failed or timed-out connections use the existing close and manager reconnect path; they do not block other sessions.
 
+**Stream IDs.** Send `host/app/stream` or `#!::h=host,sls_app=app,r=stream`.
+For a relay key, use the slash form, such as `publish/r/relay1?k=cl_live_example`.
+Listeners normally refuse malformed IDs during the handshake. If the hook
+cannot be installed, the server warns and checks IDs after accept. Publisher keys
+are still checked after connection. A previous denial does not block a
+new handshake. Malformed ID warnings do not use the authorization log
+budget or throttle full listener backlog warnings. See [stream ID routing](CONFIGURATION.md#streamid-routing).
+
 ## Requirements
 
 SLS depends on the IRL maintained SRT fork at `https://github.com/irlserver/srt` (branch `belabox`). This fork carries the SRTLA patches the server requires. (CERALIVE builds against `CERALIVE/srt` instead; see the "CERALIVE fork" section above. The paragraph below is upstream's and still describes why stock SRT is not a runtime option.) Building against upstream Haivision SRT will compile but produces the dropped packet / glitching behavior the SRTLA notes in this README warn about; only use upstream SRT as a reference for the base SRT API, not as the runtime dependency.

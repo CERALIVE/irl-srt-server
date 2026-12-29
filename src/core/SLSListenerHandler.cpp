@@ -721,10 +721,9 @@ int CSLSListener::handler()
 
         if (!sls_is_safe_name(host_name) || !sls_is_safe_name(app_name) || !sls_is_safe_name(stream_name))
         {
-            SLS_REFUSAL_LOG(
-                SLSSecurityEvent::ADMISSION_REFUSAL, error,
-                "[{}] CSLSListener::handler, [{}:{:d}], refused unsafe validated stream ID",
-                fmt::ptr(this), peer_name, peer_port);
+            SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, error,
+                            "[{}] CSLSListener::handler, [{}:{:d}], refused unsafe validated stream ID", fmt::ptr(this),
+                            peer_name, peer_port);
             srt->libsrt_close();
             delete srt;
             return client_count;

@@ -160,8 +160,10 @@ a malformed ID can complete the handshake, but the worker closes the
 connection after accept, before authorization.
 
 Each format refusal counts once in `/stats`. The warning gives the peer
-address and port, not the ID. It shares the refusal budget with both
-libsrt rejection warnings (50 lines initially, then 20 lines per second).
+address and port, not the ID. It shares the refusal budget with the two
+libsrt warnings for reason 1400 (50 lines initially, then 20 lines per
+second). Other libsrt warnings, including a full listener backlog, do not
+use this budget.
 Behind SRTLA the peer is the bonding receiver, not the original device.
 
 Unlike a close after connection, a handshake refusal can end a client's

@@ -25,5 +25,6 @@ bool sls_validate_sid_format(const char *sid);
 std::string sls_canonical_sid_key(const std::string &streamid);
 
 // Distinct listener identities, same format-only check on libsrt's receive thread.
-int sls_publisher_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const sockaddr *peer, const char *streamid);
+int sls_publisher_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const sockaddr *peer,
+                                  const char *streamid);
 int sls_player_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const sockaddr *peer, const char *streamid);

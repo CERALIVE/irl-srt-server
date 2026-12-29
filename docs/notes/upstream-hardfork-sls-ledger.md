@@ -226,6 +226,8 @@ Row count: 11.
   after accept. `tests/test_listener_handshake.cpp` covers both listener roles.
   `tests/e2e/log_resilience.sh` drives worker refusals with an unknown app
   and checks the combined peer and libsrt log budget with malformed IDs.
+  `tests/test_log_pipeline.cpp` checks that backlog and other rejection
+  warnings still reach the log when malformed IDs exhaust the budget.
 
 - **C10.** Player rates and packet counts cannot tell how many bytes a reader
   used. The worker samples cumulative SRT bytes into the session snapshot.

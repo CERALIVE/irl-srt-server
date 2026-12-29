@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -196,6 +197,39 @@ TEST_CASE("log pipeline: security events are counted even when their line is sup
     CHECK(delta(SLSSecurityEvent::ADMIN_DISCONNECT) == 1);
     CHECK(delta(SLSSecurityEvent::ADMISSION_REFUSAL) == 1);
     CHECK(after.suppressed_refusals - before.suppressed_refusals >= 25);
+}
+
+TEST_CASE("log pipeline: malformed ID throttling preserves backlog and other libsrt warnings")
+{
+    std::ostringstream captured;
+    auto previous = spdlog::default_logger();
+    auto capture =
+        std::make_shared<spdlog::logger>("rejections", std::make_shared<spdlog::sinks::ostream_sink_mt>(captured));
+    capture->set_pattern("%v");
+    spdlog::set_default_logger(capture);
+
+    auto burst = [&](const char *message)
+    {
+        captured.str("");
+        for (int i = 0; i < 100; ++i)
+            sls_libsrt_log_handler(nullptr, 4, nullptr, 0, nullptr, message);
+        const auto lines = captured.str();
+        return std::count(lines.begin(), lines.end(), '\n');
+    };
+    const auto before = sls_get_log_health().suppressed_refusals;
+    const auto connection = burst("@42:newConnection: connection rejected due to: INTERNAL REJECTION - ERROR:PREDEFINED:400");
+    const auto response = burst("processConnectRequest: rsp(REJECT): 2400 - Application-defined rejection reason");
+    const auto suppressed = sls_get_log_health().suppressed_refusals;
+    const auto backlog = burst("processConnectRequest: rsp(REJECT): 1005 - Listener's backlog exceeded");
+    const auto other = burst("@43:newConnection: connection rejected due to: INTERNAL REJECTION - ERROR:PREDEFINED:0");
+    spdlog::set_default_logger(previous);
+
+    CHECK(connection < 100);
+    CHECK(response < 100);
+    CHECK(suppressed - before == static_cast<uint64_t>(200 - connection - response));
+    CHECK(backlog == 100);
+    CHECK(other == 100);
+    CHECK(sls_get_log_health().suppressed_refusals == suppressed);
 }
 
 TEST_CASE("log pipeline: libsrt's own lines go to the logger, never straight to stderr")

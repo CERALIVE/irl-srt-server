@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <cerrno>
 #include <fcntl.h>
@@ -395,13 +396,18 @@ void sls_libsrt_log_handler(void *opaque, int level, const char *file, int line,
     (void)file;
     (void)line;
     (void)area;
-    // The pinned libsrt emits both warnings after a refused handshake.
-    // Charge each line to the shared budget, not another admission event.
-    if (level == 4 && message &&
-        (strstr(message, "newConnection: connection rejected due to:") ||
-         strstr(message, "processConnectRequest: rsp(REJECT):")) &&
-        !sls_refusal_log_allowed())
-        return;
+    // The pinned libsrt reports reason 1400 as predefined 400 and wire type 2400.
+    // Prefixes vary by thread and socket. Other reasons include a full backlog.
+    if (level == 4 && message)
+    {
+        const std::string_view text(message);
+        const auto ends_with = [text](std::string_view suffix)
+        { return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix; };
+        if ((ends_with("newConnection: connection rejected due to: INTERNAL REJECTION - ERROR:PREDEFINED:400") ||
+             ends_with("processConnectRequest: rsp(REJECT): 2400 - Application-defined rejection reason")) &&
+            !sls_refusal_log_allowed())
+            return;
+    }
 
     // libsrt passes syslog severities: 2 crit, 3 err, 4 warning, 5 notice,
     // 6 info, 7 debug.

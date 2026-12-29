@@ -399,12 +399,13 @@ vector<string> sls_conf_string_split(const char *str, const char *delim)
     char *d = new char[strlen(delim) + 1];
     strcpy(d, delim);
 
-    char *p = strtok(strs, d);
+    char *saveptr = nullptr;
+    char *p = strtok_r(strs, d, &saveptr);
     while (p)
     {
         string s = p;
         res.push_back(s);
-        p = strtok(NULL, d);
+        p = strtok_r(NULL, d, &saveptr);
     }
 
     delete[] strs;

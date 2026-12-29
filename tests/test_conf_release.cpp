@@ -2,13 +2,125 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 #include <string>
+#include <thread>
+#include <tuple>
 #include <unistd.h>
+#include <vector>
 
 #include "conf.hpp"
+#include "common.hpp"
 #include "SLSListener.hpp"
 #include "SLSManager.hpp"
 #include "SLSPublisher.hpp"
+#include "sls_sid.hpp"
+
+TEST_CASE("streamid: listener split keeps thread-local tokens and handler edge behavior")
+{
+    const auto split = [](const char *sid)
+    {
+        char domain[URL_MAX_LEN] = {};
+        char app[URL_MAX_LEN] = {};
+        char stream[URL_MAX_LEN] = {};
+        const int count = sls_split_listener_streamid(sid, domain, app, stream);
+        return std::make_tuple(std::string(domain), std::string(app), std::string(stream), count);
+    };
+    CHECK(split("domain/app/stream") == std::make_tuple(std::string("domain"), std::string("app"),
+                                                        std::string("stream"), 3));
+    CHECK(split(" domain / app / stream ") == std::make_tuple(std::string("domain"), std::string("app"),
+                                                              std::string("stream"), 3));
+    CHECK(split("domain/app") == std::make_tuple(std::string("domain"), std::string("app"), std::string(), 2));
+    CHECK(split("domain/app/stream/extra") ==
+          std::make_tuple(std::string("domain"), std::string("app"), std::string("stream"), 3));
+    CHECK(split("domain//stream") ==
+          std::make_tuple(std::string("domain"), std::string("stream"), std::string(), 2));
+    CHECK(split("domain/app/") == std::make_tuple(std::string("domain"), std::string("app"), std::string(), 2));
+    CHECK(split("/app/stream") == std::make_tuple(std::string("app"), std::string("stream"), std::string(), 2));
+    CHECK(split("") == std::make_tuple(std::string(), std::string(), std::string(), 0));
+    CHECK(split(nullptr) == std::make_tuple(std::string(), std::string(), std::string(), 0));
+    constexpr int kThreads = 32;
+    constexpr int kIterations = 1000;
+    std::atomic<int> ready{0};
+    std::atomic<bool> start{false};
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+
+    for (int thread_id = 0; thread_id < kThreads; ++thread_id)
+    {
+        threads.emplace_back(
+            [&, thread_id]
+            {
+                const std::string input = "domain" + std::to_string(thread_id) + "/app" +
+                                          std::to_string(thread_id) + "/stream" + std::to_string(thread_id);
+                const auto expected = std::make_tuple("domain" + std::to_string(thread_id),
+                                                      "app" + std::to_string(thread_id),
+                                                      "stream" + std::to_string(thread_id), 3);
+                ready.fetch_add(1, std::memory_order_release);
+                while (!start.load(std::memory_order_acquire))
+                    std::this_thread::yield();
+                for (int iteration = 0; iteration < kIterations; ++iteration)
+                {
+                    char domain[URL_MAX_LEN] = {};
+                    char app[URL_MAX_LEN] = {};
+                    char stream[URL_MAX_LEN] = {};
+                    const int count = sls_split_listener_streamid(input.c_str(), domain, app, stream);
+                    if (std::make_tuple(std::string(domain), std::string(app), std::string(stream), count) != expected)
+                        failures.fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+    }
+
+    while (ready.load(std::memory_order_acquire) != kThreads)
+        std::this_thread::yield();
+    start.store(true, std::memory_order_release);
+    for (auto &thread : threads)
+        thread.join();
+
+    CHECK(failures.load(std::memory_order_relaxed) == 0);
+}
+
+TEST_CASE("conf: string splitting keeps each thread's tokens independent")
+{
+    constexpr int kThreads = 32;
+    constexpr int kIterations = 1000;
+    std::atomic<int> ready{0};
+    std::atomic<bool> start{false};
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+
+    for (int thread_id = 0; thread_id < kThreads; ++thread_id)
+    {
+        threads.emplace_back(
+            [&, thread_id]
+            {
+                const std::string expected = "domain" + std::to_string(thread_id) + " app" + std::to_string(thread_id) +
+                                             " stream" + std::to_string(thread_id);
+                ready.fetch_add(1, std::memory_order_release);
+                while (!start.load(std::memory_order_acquire))
+                    std::this_thread::yield();
+
+                for (int iteration = 0; iteration < kIterations; ++iteration)
+                {
+                    const auto tokens = sls_conf_string_split(expected.c_str(), " ");
+                    if (tokens.size() != 3 || tokens[0] != "domain" + std::to_string(thread_id) ||
+                        tokens[1] != "app" + std::to_string(thread_id) ||
+                        tokens[2] != "stream" + std::to_string(thread_id))
+                        failures.fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+    }
+
+    while (ready.load(std::memory_order_acquire) != kThreads)
+        std::this_thread::yield();
+    start.store(true, std::memory_order_release);
+    for (auto &thread : threads)
+        thread.join();
+
+    CHECK(failures.load(std::memory_order_relaxed) == 0);
+}
 
 // Before the fix sls_conf_release deleted every node through sls_conf_base_t *.
 // ASan reports that as new-delete-type-mismatch, and the std::vector members of

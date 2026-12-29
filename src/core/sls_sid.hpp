@@ -16,6 +16,11 @@
 // stray paste artifact does not change the resulting map key.
 std::map<std::string, std::string> sls_parse_streamid(const char *sid);
 
+// Split the bare domain/app/stream form used by the listener handler into
+// URL_MAX_LEN-sized outputs. Returns the number of non-empty parts, capped at
+// three, preserving the handler's existing trimming and extra-part behavior.
+int sls_split_listener_streamid(const char *sid, char *domain, char *app, char *stream);
+
 // True if the streamid is non-empty, parses, carries h / sls_app / r, and
 // all three pass sls_is_safe_name. Mirrors the post-accept checks in
 // SLSListenerHandler so the callback and the handler agree on "valid".

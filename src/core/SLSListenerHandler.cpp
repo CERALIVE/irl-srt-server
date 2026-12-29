@@ -8,6 +8,7 @@
 #include "SLSLog.hpp"
 #include "SLSLogCategory.hpp"
 #include "SLSSessionTracker.hpp"
+#include "sls_sid.hpp"
 #include "spdlog/spdlog.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -448,44 +449,7 @@ int CSLSListener::handler()
     char domain[URL_MAX_LEN] = {0};
     char app[URL_MAX_LEN] = {0};
     char stream_part[URL_MAX_LEN] = {0};
-
-    char *sid_copy = strdup(sid);
-    if (!sid_copy)
-    {
-        spdlog::error("[{}] CSLSListener::handler, strdup(sid) failed (OOM); rejecting connection from {}:{}.",
-                      fmt::ptr(this), peer_name, peer_port);
-        srt->libsrt_close();
-        delete srt;
-        return client_count;
-    }
-    char *token = strtok(sid_copy, "/");
-    int part_count = 0;
-
-    if (token)
-    {
-        strlcpy(domain, token, sizeof(domain));
-        part_count++;
-        token = strtok(NULL, "/");
-        if (token)
-        {
-            strlcpy(app, token, sizeof(app));
-            part_count++;
-            token = strtok(NULL, "/");
-            if (token)
-            {
-                strlcpy(stream_part, token, sizeof(stream_part));
-                part_count++;
-            }
-        }
-    }
-    free(sid_copy);
-
-    // strtok keeps any stray whitespace/newline a client tacked onto the
-    // streamid, which would break the m_domain_players/m_app_players matches
-    // below and the player_key sent to the auth URL. Trim before they're used.
-    strlcpy(domain, sls_trim(domain).c_str(), sizeof(domain));
-    strlcpy(app, sls_trim(app).c_str(), sizeof(app));
-    strlcpy(stream_part, sls_trim(stream_part).c_str(), sizeof(stream_part));
+    const int part_count = sls_split_listener_streamid(sid, domain, app, stream_part);
 
     bool is_player_domain = false;
     bool is_player_app = false;

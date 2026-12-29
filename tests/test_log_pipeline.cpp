@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -251,6 +252,50 @@ TEST_CASE("log pipeline: libsrt's own lines go to the logger, never straight to 
     const std::string out = captured.str();
     CHECK(out.find("[libsrt]") != std::string::npos);
     CHECK(out.find("not in listening state") != std::string::npos);
+}
+
+TEST_CASE("log pipeline: an empty nonblocking accept is debug but a lost caller is an error")
+{
+    REQUIRE(CSLSSrt::libsrt_init() == SLS_OK);
+    const SRTSOCKET listener = srt_create_socket();
+    REQUIRE(listener != SRT_INVALID_SOCK);
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const bool blocking = false;
+    REQUIRE(srt_setsockflag(listener, SRTO_RCVSYN, &blocking, sizeof(blocking)) == 0);
+    REQUIRE(srt_bind(listener, reinterpret_cast<sockaddr *>(&local), sizeof(local)) == 0);
+    REQUIRE(srt_listen(listener, 1) == 0);
+
+    std::ostringstream captured;
+    auto previous = spdlog::default_logger();
+    auto capture =
+        std::make_shared<spdlog::logger>("accept-capture", std::make_shared<spdlog::sinks::ostream_sink_mt>(captured));
+    capture->set_pattern("%l %v");
+    capture->set_level(spdlog::level::debug);
+    spdlog::set_default_logger(capture);
+    const auto result = srt_accept(listener, nullptr, nullptr);
+    const int error = srt_getlasterror(nullptr);
+    sls_libsrt_log_handler(nullptr, 3, "api.cpp", 0, "accept",
+                           "/worker: srt_accept: pending connection has unexpectedly closed");
+    spdlog::set_default_logger(previous);
+    CHECK(srt_close(listener) == 0);
+    REQUIRE(result == SRT_INVALID_SOCK);
+    REQUIRE(error == SRT_EASYNCRCV);
+    std::istringstream output(captured.str());
+    std::string line;
+    bool saw_empty = false;
+    while (std::getline(output, line))
+    {
+        if (line.find("srt_accept: no pending connection available at the moment") != std::string::npos)
+        {
+            saw_empty = true;
+            CHECK(line.find("debug [libsrt]") == 0);
+        }
+    }
+    CHECK(saw_empty);
+    CHECK(captured.str().find("error [libsrt]/worker: srt_accept: pending connection has unexpectedly closed") !=
+          std::string::npos);
 }
 
 TEST_CASE("log pipeline: the exit drain gives up on a blocked sink at its deadline")

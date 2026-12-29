@@ -65,6 +65,10 @@ set_tests_properties(publisher_goodbye PROPERTIES TIMEOUT 120)
 
 add_executable(sls_worker_wait_tests test_main.cpp test_worker_never_waits.cpp)
 target_link_libraries(sls_worker_wait_tests PRIVATE sls_core doctest srt)
+# Observe the manager's real listeners and inject one failed pop in this test only.
+target_link_options(sls_worker_wait_tests PRIVATE
+    "LINKER:--wrap=srt_listen_callback" "LINKER:--wrap=srt_accept"
+    "LINKER:--wrap=srt_getlasterror" "LINKER:--wrap=srt_getlasterror_str")
 add_test(NAME worker_never_waits COMMAND sls_worker_wait_tests)
 set_tests_properties(worker_never_waits PROPERTIES TIMEOUT 60)
 

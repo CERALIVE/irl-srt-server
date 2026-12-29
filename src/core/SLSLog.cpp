@@ -429,7 +429,15 @@ void sls_libsrt_log_handler(void *opaque, int level, const char *file, int line,
     if (level <= 2)
         spd_level = spdlog::level::critical;
     else if (level == 3)
-        spd_level = spdlog::level::err;
+    {
+        // The pinned fork logs would-block before srt_accept returns. Its
+        // prefix ends in ": " with or without a thread name. Keep every
+        // other accept failure (including a vanished caller) at error.
+        constexpr std::string_view empty = ": srt_accept: no pending connection available at the moment";
+        const std::string_view text = message ? message : "";
+        if (text.size() < empty.size() || text.substr(text.size() - empty.size()) != empty)
+            spd_level = spdlog::level::err;
+    }
     else if (level == 4)
         spd_level = spdlog::level::warn;
     else if (level <= 6)

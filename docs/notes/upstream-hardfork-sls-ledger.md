@@ -198,7 +198,7 @@ five Section-A ports (`b294de0`, `80f5ff4`, `fcf0df4`, `6fb21f7`, `7bfdbe8`).
 Four are `port(sls):` follow-ups that restore a CERALIVE-`master` detail the
 first port dropped, or answer a clang-tidy/clang-analyzer finding the port
 brought into the diff gate's scope; two are whitespace-only `style(core):`
-commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. C10 adds reader byte totals. None of them has a legacy row
+commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. C10 adds reader byte totals. C11 handles callers queued before registration. None of them has a legacy row
 because none of them corresponds to a single legacy commit.
 
 | # | `main` SHA | Subject | Files | Category | Disposition |
@@ -213,9 +213,10 @@ because none of them corresponds to a single legacy commit.
 | C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 | C9 | pending | `fix(core): never let a worker wait in accept or read` | `src/core/SLSSrt.cpp`, `src/core/SLSListenerHandler.cpp` | fix(core) | fork-only |
 | C10 | pending | `feat(metering): report sent and retransmitted bytes per reader` | `src/core/SLSRole.cpp`, `src/core/SLSPlayerRegistry.cpp`, `src/core/SLSPlayerRegistry.hpp`, `src/core/SLSManager.cpp` | feat(metering) | fork-only |
-| C12 | pending | `fix(core): install stream ID checks before listening` | `src/core/CMakeLists.txt`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListener.hpp`, `src/core/SLSLog.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSManager.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/auth_reject_cache.cpp` (deleted), `src/core/auth_reject_cache.hpp` (deleted), `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp`, `src/sls.conf` | fix(core) | fork-only |
+| C11 | pending | `fix(core): accept callers queued before listener registration` | `src/core/SLSListener.hpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerAuth.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSLog.cpp`, `src/core/conf.cpp`, `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp` | fix(core) | fork-only |
+| C12 | pending | `fix(core): install stream ID checks before listening` | `src/core/CMakeLists.txt`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListener.hpp`, `src/core/SLSLog.cpp`, `src/core/SLSLog.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSManager.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/auth_reject_cache.cpp` (deleted), `src/core/auth_reject_cache.hpp` (deleted), `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp`, `src/sls.conf` | fix(core) | fork-only |
 
-Row count: 11.
+Row count: 12.
 
 - **C12.** The pinned libsrt refuses hooks installed after listen and reserves
   internal reject codes for itself. Register before listen and use application
@@ -230,6 +231,27 @@ Row count: 11.
   warnings still reach the log when malformed IDs exhaust the budget.
   `tests/test_refusal_budget.cpp` checks that the full authorization burst
   remains available after a flood of all three malformed ID warnings.
+
+- **C11.** At startup and after a configuration reload, a new listener can
+  receive callers before its worker registers with epoll. The pinned libsrt
+  does not replay their notifications. On a live listener the worker makes
+  at most one extra nonblocking accept per tick until an accept reports
+  `SRT_EASYNCRCV` (nothing pending). Normal epoll handling continues.
+  `SRT_ESCLOSED` can mean a caller disappeared after removal from the queue.
+  That error and admission refusals do not stop the checks. This bounds work
+  per tick, not the number of ticks or the time to admission. The log handler
+  forwards only the pinned fork's empty-queue diagnostic at debug instead
+  of error. Recheck that text on a pin change (`tests/test_log_pipeline.cpp`).
+  `tests/test_worker_never_waits.cpp` waits for a fresh server notification
+  per viewer before worker registration at startup and on a replacement
+  listener. A separate case closes one real accepted socket and simulates
+  `SRT_ESCLOSED` to check admission of the remaining viewer. It does not
+  force the race inside libsrt or exercise a live reload signal.
+  The same suite fills the only worker slot with the listener and checks
+  that a queued publisher removes itself before its map is cleared. It
+  also holds a key lookup open across stop and reload. The listener closes
+  these sockets under its lock because they have no player role yet. The
+  later `on_event_url` handoff on reload is unchanged.
 
 - **C10.** Player rates and packet counts cannot tell how many bytes a reader
   used. The worker samples cumulative SRT bytes into the session snapshot.
@@ -285,8 +307,9 @@ Row count: 11.
   does not start. Accepted sockets inherit the option, so publisher reads do not
   wait either; the empty read was already handled. Players and relays set it
   themselves. An empty accept takes the event back, so the worker does not spin.
-  libsrt itself logs each one as an error (`no pending connection available at
-  the moment`). `tests/test_worker_never_waits.cpp` covers both ports and the
+  libsrt itself reports each one as an error (`no pending connection available at
+  the moment`); see C11 for the server's debug classification.
+  `tests/test_worker_never_waits.cpp` covers both ports and the
   publisher read over real SRT sockets.
 
 - **C1 `29a1299`.** The A5/A6 ports carried the first-data probation window but
@@ -396,17 +419,17 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/SLSGenerationSet.hpp` | E2 |
 | `src/core/SLSGroup.cpp` | C7, D2, E3, E4, E11 |
 | `src/core/SLSGroup.hpp` | C7, E4, E11 |
-| `src/core/SLSListener.hpp` | A5, C8, C12, E3, E12 |
-| `src/core/SLSListenerAuth.cpp` | E3, E6 |
+| `src/core/SLSListener.hpp` | A5, C8, C11, C12, E3, E12 |
+| `src/core/SLSListenerAuth.cpp` | C11, E3, E6 |
 | `src/core/SLSListenerConfig.cpp` | C8, C12, E3, E12 |
-| `src/core/SLSListenerCore.cpp` | A5, C8, C12, E3 |
-| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C12, E1, E3, E5, E6 |
-| `src/core/SLSLog.cpp` | C12, E5, E6 |
-| `src/core/SLSLog.hpp` | E6 |
+| `src/core/SLSListenerCore.cpp` | A5, C8, C11, C12, E3 |
+| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C11, C12, E1, E3, E5, E6 |
+| `src/core/SLSLog.cpp` | C11, C12, E5, E6 |
+| `src/core/SLSLog.hpp` | C12, E6 |
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
-| `src/core/SLSManager.cpp` | C7, C8, C10, C12, E1, E2, E3, E4, E5, E6, E9 |
+| `src/core/SLSManager.cpp` | C7, C8, C10, C11, C12, E1, E2, E3, E4, E5, E6, E9 |
 | `src/core/SLSManager.hpp` | C12, E1, E2, E4, E9 |
 | `src/core/SLSMapData.cpp` | C8 |
 | `src/core/SLSMapData.hpp` | C8 |
@@ -420,7 +443,7 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/SLSPublisher.hpp` | A1, C8 |
 | `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
-| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, C12, E1, E3, E6, E11 |
+| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, C12, E1, E3, E4, E6, E11 |
 | `src/core/SLSRole.hpp` | A3, C5, C7, C8, C12, D2, E1, E3, E4, E11 |
 | `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
@@ -429,12 +452,12 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/auth_reject_cache.cpp` | C12 |
 | `src/core/auth_reject_cache.hpp` | C12 |
 | `src/core/common.cpp` | D2, E11 |
-| `src/core/conf.cpp` | D2, E8 |
+| `src/core/conf.cpp` | C11, D2, E8 |
 | `src/core/conf.hpp` | D2, E8 |
 | `src/core/constants.hpp` | C8 |
 | `src/core/sls_idle.hpp` | C1 |
-| `src/core/sls_sid.cpp` | C12 |
-| `src/core/sls_sid.hpp` | C12 |
+| `src/core/sls_sid.cpp` | C11, C12 |
+| `src/core/sls_sid.hpp` | C11, C12 |
 | `src/sls.conf` | C12 |
 | `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |
 

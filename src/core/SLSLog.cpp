@@ -129,6 +129,7 @@ struct MalformedWindow
     uint64_t refused = 0;
     bool suppressed = false;
     std::map<std::string, uint64_t> peers;
+    uint64_t overflow_refusals = 0;
     std::string last;
 };
 MalformedWindow g_window;
@@ -301,10 +302,12 @@ bool sls_malformed_id_log_allowed(const char *ip)
     if (ip)
     {
         ++g_window.refused;
-        if (!g_window.last.empty() || (g_window.peers.size() == 8 && !g_window.peers.count(ip)))
-            g_window.last = ip;
+        if (g_window.peers.size() == 8 && !g_window.peers.count(ip))
+            ++g_window.overflow_refusals;
         else
             ++g_window.peers[ip];
+        if (g_window.overflow_refusals)
+            g_window.last = ip;
     }
     const bool allowed = g_malformed_ids.take_locked();
     if (!allowed)
@@ -312,15 +315,8 @@ bool sls_malformed_id_log_allowed(const char *ip)
     return allowed;
 }
 
-void sls_malformed_id_tick(int64_t now_ms)
+static void report_malformed_window()
 {
-    static int64_t next_ms = 0;
-    if (!next_ms)
-        next_ms = now_ms + kSummaryIntervalMs;
-    if (now_ms < next_ms)
-        return;
-    next_ms = now_ms + kSummaryIntervalMs;
-
     MalformedWindow window;
     {
         std::lock_guard<std::mutex> lock(g_malformed_ids.mutex);
@@ -332,11 +328,33 @@ void sls_malformed_id_tick(int64_t now_ms)
     if (!window.suppressed || !window.refused)
         return;
 
-    const auto top = std::max_element(window.peers.begin(), window.peers.end(),
-                                      [](const auto &a, const auto &b) { return a.second < b.second; });
-    sls_security_logger()->warn("[listener] Malformed stream ID summary | refused={} {}={}", window.refused,
-                                window.last.empty() ? "top_ip" : "last_ip",
-                                window.last.empty() ? top->first : window.last);
+    std::string peers;
+    for (const auto &[ip, count] : window.peers)
+    {
+        if (!peers.empty())
+            peers += ',';
+        peers += fmt::format("{}={}", ip, count);
+    }
+    if (window.overflow_refusals)
+        peers += fmt::format(" overflow_refusals={} last_ip={}", window.overflow_refusals, window.last);
+    else
+    {
+        const auto top = std::max_element(window.peers.begin(), window.peers.end(),
+                                          [](const auto &a, const auto &b) { return a.second < b.second; });
+        peers += fmt::format(" top_ip={}", top->first);
+    }
+    sls_security_logger()->warn("[listener] Malformed stream ID summary | refused={} peers={}", window.refused, peers);
+}
+
+void sls_malformed_id_tick(int64_t now_ms)
+{
+    static int64_t next_ms = 0;
+    if (!next_ms)
+        next_ms = now_ms + kSummaryIntervalMs;
+    if (now_ms < next_ms)
+        return;
+    next_ms = now_ms + kSummaryIntervalMs;
+    report_malformed_window();
 }
 
 std::shared_ptr<spdlog::logger> sls_security_logger()
@@ -386,6 +404,8 @@ bool sls_log_drain_for_exit()
 {
     if (!g_root_sink || !g_log_pool || !g_security_pool)
         return true;
+    // Listeners and libsrt have stopped. Queue only what the watchdog left.
+    report_malformed_window();
     // From here on the queues only shrink.
     spdlog::default_logger_raw()->set_level(spdlog::level::off);
     if (g_security_logger)

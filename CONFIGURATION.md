@@ -109,7 +109,9 @@ Logging is asynchronous: lines are queued for background threads, and when a que
 
 Malformed stream IDs have a separate process-wide budget of 15 detailed lines. A handshake refusal can use three lines: the server warning and two libsrt warnings. A full 10-second interval without a malformed ID restores the budget.
 
-Every 10 seconds, if any details were suppressed, the server reports the number of malformed IDs refused in that interval, including those logged in full. It counts each refusal once. `top_ip` is the most frequent peer address, ignoring ports. With more than eight distinct addresses the server reports `last_ip` instead. The watchdog reports the final interval even if no more callers arrive.
+Every 10 seconds the watchdog queues one warning if the interval had malformed ID refusals and any details were suppressed. It runs even if no more callers arrive. On graceful shutdown the server queues any pending summary before disabling logging. The usual log level and queue limits still apply.
+
+`refused` counts each server refusal once, including those logged in full. `peers` lists counts by address, ignoring ports, for the first eight distinct addresses in the interval. `top_ip` identifies the most frequent address. If more than eight addresses appear, the server keeps counting the first eight and replaces `top_ip` with `overflow_refusals` and `last_ip`. The former counts refusals from unlisted addresses, not distinct callers. The latter is the last address seen, listed or not.
 
 Other refusals still allow 50 lines initially, then 20 lines/s, with a separate summary of suppressed lines every 10 seconds. `/stats` counts suppressed lines from both budgets together in `logging.suppressedRefusals`.
 

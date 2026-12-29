@@ -227,6 +227,8 @@ Row count: 12.
   after accept. `tests/test_listener_handshake.cpp` covers both listener roles.
   `tests/e2e/log_resilience.sh` drives worker refusals with an unknown app
   and checks the combined peer and libsrt log budget with malformed IDs.
+  It checks that SIGTERM reports both peers before the first deadline
+  and does not repeat a summary already sent by the watchdog.
   `tests/test_log_pipeline.cpp` checks that backlog and other rejection
   warnings still reach the log when malformed IDs exhaust the budget.
   `tests/test_refusal_budget.cpp` checks that the full authorization burst
@@ -395,7 +397,7 @@ must keep every Section E test green.
 | E10 | `CSLSEpollThread::work` logged `m_th_id` while the starting thread was still storing it, a data race the TSan E2E legs report; it now logs `pthread_self()`. | `SLSEpollThread.cpp` | `tests/test_thread_races.cpp` (fails on the TSan ctest leg); local TSan runs of the Section E E2E scripts | port |
 | E11 | Cross-thread reads the server E2Es report under TSan: `m_kbitrate` and `m_state` are atomic (read by `/stats` and by a worker while the main thread uninits listeners); `get_statistics` and socket deletion share a mutex, since `/stats` read a publisher's `m_srt` while its worker deleted it; `sls_gettime_fmt` uses `localtime_r`, with `tzset()` once before any thread starts; `CSLSGroup::m_reload` is atomic, since the main thread sets it on reload while the worker reads it every pass. | `SLSRole.hpp`, `SLSRole.cpp`, `common.cpp`, `srt-live-server.cpp`, `SLSGroup.{hpp,cpp}` | `tests/test_thread_races.cpp` (fails on the TSan ctest leg); local TSan runs of the Section E E2E scripts | port |
 | E12 | Omitted player-key directives read 0, because `create_conf()` zeroes the server block: the length bounds then refused every key, `player_key_rate_limit_requests` refused every validation request and `player_key_auth_timeout` failed every lookup. `sls_player_key_settings` gives each omitted directive its documented default. | `SLSListener.hpp`, `SLSListenerConfig.cpp` | `tests/test_player_key_conf.cpp`; `tests/e2e/player_admission.sh` phase 5, whose config omits them | port |
-| E13 | Malformed ID log summaries. Share the first 15 lines with the C12 library warnings. On the watchdog tick count server refusals only, with the most frequent IP for up to eight distinct peers and the last IP otherwise. | `SLSLog.{hpp,cpp}`, `SLSListenerHandler.cpp`, `sls_sid.cpp` | `tests/test_refusal_budget.cpp`, `tests/e2e/log_resilience.sh` | fork-only |
+| E13 | Share 15 detailed lines with the C12 library warnings. For intervals with suppressed details and server refusals, queue one warning every 10 seconds or at graceful exit. Count only server refusals. List counts for the first eight addresses and the most frequent IP. On overflow keep those counts but replace the ranking with the number of unlisted refusals and the last IP seen. | `SLSLog.{hpp,cpp}`, `SLSListenerHandler.cpp`, `sls_sid.cpp` | `tests/test_refusal_budget.cpp`, `tests/e2e/log_resilience.sh` | fork-only |
 
 Row count: 13. `src/core/CMakeLists.txt` lists the new sources.
 

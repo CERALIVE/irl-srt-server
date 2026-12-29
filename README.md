@@ -57,9 +57,10 @@ For a relay key, use the slash form, such as `publish/r/relay1?k=cl_live_example
 Listeners normally refuse malformed IDs during the handshake. If the hook
 cannot be installed, the server warns and checks IDs after accept. Publisher keys
 are still checked after connection. A previous denial does not block a
-new handshake. After 15 detailed lines, the server reports malformed ID
-refusals every 10 seconds with the most frequent peer IP, or the last IP
-if it saw more than eight. These warnings do not use the authorization log
+new handshake. After 15 detailed lines, the server summarizes malformed ID
+refusals every 10 seconds and queues any pending summary on graceful exit.
+One line lists counts for the first eight peer IPs and a combined count
+for any others. These warnings do not use the authorization log
 budget or throttle full listener backlog warnings. See [stream ID routing](CONFIGURATION.md#streamid-routing).
 
 ## Requirements

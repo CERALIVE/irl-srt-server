@@ -41,7 +41,8 @@ TEST_CASE("malformed handshakes leave the entire publisher authorization log bur
     sls_malformed_id_tick(9999);
     CHECK(output.str().empty());
     sls_malformed_id_tick(10000);
-    CHECK(output.str() == "[listener] Malformed stream ID summary | refused=20 top_ip=192.0.2.2\n");
+    CHECK(output.str() == "[listener] Malformed stream ID summary | refused=20 peers=192.0.2.1=1,192.0.2.2=19 "
+                          "top_ip=192.0.2.2\n");
     output.str("");
 
     // A continuing flood gets no fresh burst. The final partial interval
@@ -49,8 +50,19 @@ TEST_CASE("malformed handshakes leave the entire publisher authorization log bur
     for (int i = 1; i <= 10; ++i)
         CHECK_FALSE(sls_malformed_id_log_allowed(("192.0.2." + std::to_string(i)).c_str()));
     sls_malformed_id_tick(20000);
+    CHECK(output.str() == "[listener] Malformed stream ID summary | refused=10 peers=192.0.2.1=1,192.0.2.2=1,"
+                          "192.0.2.3=1,192.0.2.4=1,192.0.2.5=1,192.0.2.6=1,192.0.2.7=1,192.0.2.8=1 "
+                          "overflow_refusals=2 last_ip=192.0.2.10\n");
+    output.str("");
+    // Repeated unlisted refusals are not distinct IPs. Listed peers keep counting.
+    for (int i = 1; i <= 9; ++i)
+        CHECK_FALSE(sls_malformed_id_log_allowed(("::" + std::to_string(i)).c_str()));
+    CHECK_FALSE(sls_malformed_id_log_allowed("::9"));
+    CHECK_FALSE(sls_malformed_id_log_allowed("::1"));
     sls_malformed_id_tick(30000);
-    CHECK(output.str() == "[listener] Malformed stream ID summary | refused=10 last_ip=192.0.2.10\n");
+    sls_malformed_id_tick(40000);
+    CHECK(output.str() == "[listener] Malformed stream ID summary | refused=11 peers=::1=2,::2=1,::3=1,::4=1,::5=1,"
+                          "::6=1,::7=1,::8=1 overflow_refusals=2 last_ip=::1\n");
     CHECK(sls_malformed_id_log_allowed("::1"));
     output.str("");
     for (int i = 0; i < 50; ++i)

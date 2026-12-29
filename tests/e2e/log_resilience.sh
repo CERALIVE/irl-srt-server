@@ -46,6 +46,29 @@ start_sls_on() {
 logging() { stats | jq -c '.logging'; }
 logging_field() { stats | jq -e "$1" >/dev/null 2>&1; }
 
+# Stop before the first watchdog deadline. The second peer gets no detail
+# lines, so only the exit summary can identify it.
+SERVER_LOG="$WORKDIR/early-exit.log"
+start_sls "$CONF"
+for peer in 1 2; do
+    count=5
+    if (( peer == 2 )); then count=1; fi
+    timeout 5 "$SLS_E2E_READER" --port "$PLAY_PORT" --bind-addr "127.0.0.$peer" \
+        --streamid bad/EXITprivateMarker --flood "$count" --sockets 1 \
+        >"$WORKDIR/exit-$peer.events" 2>"$WORKDIR/stderr-exit-$peer.log" || fail "exit caller failed"
+    jq -e --argjson n "$count" '.attempts == $n and .connected == 0' "$WORKDIR/exit-$peer.events" >/dev/null ||
+        fail "unexpected exit caller result"
+done
+logging_field '.logging | .securityEvents.admissionRefusals == 6 and .suppressedRefusals == 3' ||
+    fail "expected six refusals with three suppressed lines: $(logging)"
+grep -q 'Malformed stream ID summary' "$SERVER_LOG" && fail "watchdog already reported the refusals"
+stop_sls
+[[ "$(grep -c 'Malformed stream ID summary' "$SERVER_LOG")" == 1 ]] || fail "expected one summary on exit"
+grep -Eq 'Malformed stream ID summary \| refused=6 peers=(::ffff:)?127\.0\.0\.1=5,(::ffff:)?127\.0\.0\.2=1 top_ip=(::ffff:)?127\.0\.0\.1$' "$SERVER_LOG" ||
+    fail "missing exit peer counts"
+grep -qF EXITprivateMarker "$SERVER_LOG" && fail "exit caller ID leaked"
+pass "SIGTERM reported all six refusals from two peers once"
+
 stream_and_flood() {
     local tag="$1"
     cp "$WORKDIR/in.ts" "$WORKDIR/in-$tag.ts"
@@ -259,6 +282,7 @@ summary_complete() {
 }
 wait_until 15 summary_complete || fail "[g] watchdog did not report $refused refusals after the flood"
 stop_sls
+summary_complete || fail "[g] shutdown changed the total after the watchdog reported it"
 grep -Eq 'Malformed stream ID \| peer=(127\.0\.0\.1|\[::ffff:127\.0\.0\.1\]):[1-9][0-9]*' "$SERVER_LOG" ||
     fail "[g] no refusal with caller address and port"
 if grep -qF 'FLOODprivateMarker' "$SERVER_LOG"; then

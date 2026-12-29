@@ -405,7 +405,7 @@ vector<string> sls_conf_string_split(const char *str, const char *delim)
     {
         string s = p;
         res.push_back(s);
-        p = strtok_r(NULL, d, &saveptr);
+        p = strtok_r(nullptr, d, &saveptr);
     }
 
     delete[] strs;

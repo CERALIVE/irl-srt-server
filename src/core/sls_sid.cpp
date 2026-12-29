@@ -5,6 +5,7 @@
 
 #include "auth_reject_cache.hpp"
 #include "common.hpp"
+#include "util.hpp"
 
 using std::string;
 
@@ -39,6 +40,43 @@ std::map<std::string, std::string> sls_parse_streamid(const char *sid)
         }
     }
     return ret;
+}
+
+int sls_split_listener_streamid(const char *sid, char *domain, char *app, char *stream)
+{
+    char sid_copy[1024] = {0};
+    strlcpy(sid_copy, sid ? sid : "", sizeof(sid_copy));
+    memset(domain, 0, URL_MAX_LEN);
+    memset(app, 0, URL_MAX_LEN);
+    memset(stream, 0, URL_MAX_LEN);
+    int part_count = 0;
+    char *saveptr = nullptr;
+    char *token = strtok_r(sid_copy, "/", &saveptr);
+    if (token)
+    {
+        strlcpy(domain, token, URL_MAX_LEN);
+        part_count++;
+        token = strtok_r(nullptr, "/", &saveptr);
+        if (token)
+        {
+            strlcpy(app, token, URL_MAX_LEN);
+            part_count++;
+            token = strtok_r(nullptr, "/", &saveptr);
+            if (token)
+            {
+                strlcpy(stream, token, URL_MAX_LEN);
+                part_count++;
+            }
+        }
+    }
+
+    const std::string trimmed_domain = sls_trim(domain);
+    const std::string trimmed_app = sls_trim(app);
+    const std::string trimmed_stream = sls_trim(stream);
+    strlcpy(domain, trimmed_domain.c_str(), URL_MAX_LEN);
+    strlcpy(app, trimmed_app.c_str(), URL_MAX_LEN);
+    strlcpy(stream, trimmed_stream.c_str(), URL_MAX_LEN);
+    return part_count;
 }
 
 std::string sls_canonical_sid_key(const std::string &streamid)

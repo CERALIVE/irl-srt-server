@@ -90,6 +90,14 @@ int CSLSListener::uninit_locked()
         m_map_publisher->remove_waiting(pending.key_stream_name, pending.publisher.get());
     }
     m_pending_publisher_connections.clear();
+    // Key lookups precede on_event_url: there is no player role to hand
+    // off, and this listener will never tick to consume the reply.
+    for (auto &pending : m_pending_player_connections)
+    {
+        pending.srt->libsrt_close();
+        delete pending.srt;
+    }
+    m_pending_player_connections.clear();
     for (auto &pending : m_pending_player_admissions)
     {
         if (pending.player)

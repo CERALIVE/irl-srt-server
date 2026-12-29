@@ -8,6 +8,7 @@
 #include "SLSLog.hpp"
 #include "SLSLogCategory.hpp"
 #include "SLSSessionTracker.hpp"
+#include "sls_sid.hpp"
 #include "spdlog/spdlog.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -138,9 +139,8 @@ int CSLSListener::handler()
     struct in6_addr peer_addr6_raw = in6addr_any;
     int client_count = 0;
 
-    // Accepts take the lock uninit_for_reload() holds while it hands off the
-    // pending players and closes this listener, so an accepted player is
-    // either handed off with the others or never accepted.
+    // Reload takes the same lock to close unresolved key lookups and hand
+    // off players already waiting for their on_event_url verdict.
     CSLSLock listener_lock(&m_mutex);
     if (m_srt == nullptr || is_invalid())
         return SLS_OK;
@@ -152,7 +152,12 @@ int CSLSListener::handler()
     if (fd_client < 0)
     {
         if (CSLSSrt::libsrt_lasterror() == SRT_EASYNCRCV)
-            return client_count; // the caller this was about is gone or already accepted
+        {
+            // Only would-block means empty. A caller can disappear after
+            // libsrt pops it, leaving other callers queued without a notice.
+            m_check_initial_backlog = false;
+            return client_count;
+        }
         spdlog::error("[{}] CSLSListener::handler, srt_accept failed, fd={:d}.", fmt::ptr(this), get_fd());
         CSLSSrt::libsrt_neterrno();
         return client_count;
@@ -444,44 +449,7 @@ int CSLSListener::handler()
     char domain[URL_MAX_LEN] = {0};
     char app[URL_MAX_LEN] = {0};
     char stream_part[URL_MAX_LEN] = {0};
-
-    char *sid_copy = strdup(sid);
-    if (!sid_copy)
-    {
-        spdlog::error("[{}] CSLSListener::handler, strdup(sid) failed (OOM); rejecting connection from {}:{}.",
-                      fmt::ptr(this), peer_name, peer_port);
-        srt->libsrt_close();
-        delete srt;
-        return client_count;
-    }
-    char *token = strtok(sid_copy, "/");
-    int part_count = 0;
-
-    if (token)
-    {
-        strlcpy(domain, token, sizeof(domain));
-        part_count++;
-        token = strtok(NULL, "/");
-        if (token)
-        {
-            strlcpy(app, token, sizeof(app));
-            part_count++;
-            token = strtok(NULL, "/");
-            if (token)
-            {
-                strlcpy(stream_part, token, sizeof(stream_part));
-                part_count++;
-            }
-        }
-    }
-    free(sid_copy);
-
-    // strtok keeps any stray whitespace/newline a client tacked onto the
-    // streamid, which would break the m_domain_players/m_app_players matches
-    // below and the player_key sent to the auth URL. Trim before they're used.
-    strlcpy(domain, sls_trim(domain).c_str(), sizeof(domain));
-    strlcpy(app, sls_trim(app).c_str(), sizeof(app));
-    strlcpy(stream_part, sls_trim(stream_part).c_str(), sizeof(stream_part));
+    const int part_count = sls_split_listener_streamid(sid, domain, app, stream_part);
 
     bool is_player_domain = false;
     bool is_player_app = false;
@@ -598,8 +566,8 @@ int CSLSListener::handler()
             // the accepted socket open (deferred accept) instead of rejecting,
             // so a one-shot client that does not auto-reconnect (VLC, ffplay)
             // still gets in once the validation resolves. The worker completes
-            // or closes it in drive_pending_player_connections. srt ownership
-            // transfers to the pending list on success below.
+            // or closes it in drive_pending_player_connections. The pending
+            // list owns the socket until then or until listener teardown.
             if (m_pending_player_connections.size() >= MAX_PENDING_PLAYER_CONNECTIONS)
             {
                 SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn,
@@ -1463,6 +1431,11 @@ int CSLSListener::finish_player_accept(CSLSSrt *srt, const std::string &app_upli
 
 void CSLSListener::on_worker_tick()
 {
+    // libsrt does not replay events queued before registration. Try one
+    // extra nonblocking accept per tick. handler takes m_mutex itself.
+    if (m_check_initial_backlog)
+        handler();
+
     // The tick now mutates listener-owned admission state, which uninit() also
     // tears down, so the two must not interleave. Bail out once the listener
     // socket is gone: everything below either touches it or admits a role into

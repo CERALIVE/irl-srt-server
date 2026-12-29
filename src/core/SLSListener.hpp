@@ -192,9 +192,8 @@ public:
 protected:
     // Returns SLS_OK (resolved from cache), SLS_ERROR (hard reject: bad
     // format, rate limited, or a cached negative result), or SLS_PENDING (no
-    // cached result yet; an async webhook validation has been kicked off and
-    // this connection should be rejected so the client's reconnect can hit the
-    // now-populated cache). Never blocks the worker on the network.
+    // cached result yet; the listener holds the connection while the
+    // lookup runs). Never blocks the worker on the network.
     int validate_player_key(const char *player_key, char *resolved_stream_id, size_t resolved_stream_id_size,
                             const char *client_ip = nullptr, int client_port = 0);
     bool is_rate_limited(const char *client_ip);
@@ -221,6 +220,7 @@ private:
     bool m_is_publisher_listener;
     bool m_is_srtla_listener;
     bool m_is_legacy_listener;
+    bool m_check_initial_backlog{true};
     int m_port_override; // >0: bind this explicit port (set by CSLSManager)
 
     CSLSMutex m_mutex;
@@ -291,7 +291,8 @@ private:
     // player-key webhook is still in flight (deferred accept). The socket
     // stays open so a one-shot client (VLC, ffplay) that does not reconnect
     // still gets in: once the validation resolves the worker completes the
-    // accept, or closes the socket on rejection/timeout. Worker-thread-only.
+    // accept, or closes the socket on rejection/timeout. Stop and reload
+    // close unresolved sockets under the same listener lock as the worker.
     struct PendingPlayerConnection
     {
         CSLSSrt *srt = nullptr;

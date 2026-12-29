@@ -17,7 +17,7 @@
 #   F. stdout and stderr share one pipe whose reader stops as the drain
 #      begins: the drop report must not block exit either.
 #   G. Malformed handshakes never connect. Their peer warnings and libsrt
-#      diagnostics together stay within the normal refusal budget.
+#      diagnostics together stay within the malformed ID budget.
 # Every wait is bounded: a hang fails the phase instead of the CI job.
 E2E_NAME=LOG-RESILIENCE
 source "$(dirname "$0")/lib_e2e.sh"

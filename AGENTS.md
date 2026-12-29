@@ -80,4 +80,4 @@ ctest --test-dir build --output-on-failure
 - Remove transient upstream remotes before any push/PR; retain only origin.
 - Additional fork exception: keep the ledgered D2 stats POST interval fix and its loopback test together.
 - Register C12 format checks before listen on every port. If registration fails, warn and continue with post-accept checks (`tests/test_listener_fallback.cpp`). Use application codes from `srt/access_control.h` and leave authorization to the post-accept path.
-- Only the two libsrt warnings for reason 1400 share the refusal budget (`tests/test_log_pipeline.cpp`).
+- Keep malformed ID refusals and the two libsrt warnings for reason 1400 on one budget separate from other refusals (`tests/test_refusal_budget.cpp`, `tests/test_log_pipeline.cpp`).

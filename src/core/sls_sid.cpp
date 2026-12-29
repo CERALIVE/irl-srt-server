@@ -96,8 +96,7 @@ static int check_streamid(SRTSOCKET ns, const sockaddr *peer, const char *stream
         return 0;
 
     srt_setrejectreason(ns, SRT_REJX_BAD_REQUEST);
-    SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn, "[listener] Malformed stream ID | peer={}",
-                    numeric_peer(peer));
+    SLS_MALFORMED_ID_LOG(warn, "[listener] Malformed stream ID | peer={}", numeric_peer(peer));
     return -1;
 }
 

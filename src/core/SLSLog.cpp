@@ -88,9 +88,31 @@ std::atomic<uint64_t> g_suppressed_refusals{0};
 std::atomic<uint64_t> g_stall_events{0};
 std::atomic<bool> g_stalled{false};
 
-std::mutex g_refusal_mutex;
-double g_refusal_tokens = kRefusalBurst;
-int64_t g_refusal_refill_ms = 0;
+struct RefusalBudget
+{
+    std::mutex mutex;
+    double tokens = kRefusalBurst;
+    int64_t refill_ms = 0;
+
+    bool allow()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const int64_t now = CSLSRedactingDistSink::steady_now_ms();
+        const double elapsed_s = static_cast<double>(now - refill_ms) / 1000.0;
+        refill_ms = now;
+        tokens = std::min(kRefusalBurst, tokens + elapsed_s * kRefusalPerSecond);
+        if (tokens >= 1.0)
+        {
+            tokens -= 1.0;
+            return true;
+        }
+        g_suppressed_refusals.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+};
+
+RefusalBudget g_refusals;
+RefusalBudget g_malformed_ids;
 
 // Main-loop state for sls_log_watchdog_tick.
 int64_t g_stall_started_ms = 0;
@@ -251,20 +273,12 @@ void sls_count_security_event(SLSSecurityEvent event)
 
 bool sls_refusal_log_allowed()
 {
-    const int64_t now = CSLSRedactingDistSink::steady_now_ms();
-    std::lock_guard<std::mutex> lock(g_refusal_mutex);
-    if (g_refusal_refill_ms == 0)
-        g_refusal_refill_ms = now;
-    const double elapsed_s = static_cast<double>(now - g_refusal_refill_ms) / 1000.0;
-    g_refusal_refill_ms = now;
-    g_refusal_tokens = std::min(kRefusalBurst, g_refusal_tokens + elapsed_s * kRefusalPerSecond);
-    if (g_refusal_tokens >= 1.0)
-    {
-        g_refusal_tokens -= 1.0;
-        return true;
-    }
-    g_suppressed_refusals.fetch_add(1, std::memory_order_relaxed);
-    return false;
+    return g_refusals.allow();
+}
+
+bool sls_malformed_id_log_allowed()
+{
+    return g_malformed_ids.allow();
 }
 
 std::shared_ptr<spdlog::logger> sls_security_logger()
@@ -405,7 +419,7 @@ void sls_libsrt_log_handler(void *opaque, int level, const char *file, int line,
         { return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix; };
         if ((ends_with("newConnection: connection rejected due to: INTERNAL REJECTION - ERROR:PREDEFINED:400") ||
              ends_with("processConnectRequest: rsp(REJECT): 2400 - Application-defined rejection reason")) &&
-            !sls_refusal_log_allowed())
+            !sls_malformed_id_log_allowed())
             return;
     }
 

@@ -26,6 +26,11 @@ add_executable(sls_tests
 target_link_libraries(sls_tests PRIVATE sls_core doctest srt)
 add_test(NAME unit COMMAND sls_tests)
 
+# Start with full process-wide budgets, independent of other logging tests.
+add_executable(sls_refusal_tests test_main.cpp test_refusal_budget.cpp)
+target_link_libraries(sls_refusal_tests PRIVATE sls_core doctest srt)
+add_test(NAME refusal_budget COMMAND sls_refusal_tests)
+
 # Keep the synthetic srt_bistats samples out of every other test.
 add_executable(sls_reader_bytes_tests test_main.cpp test_reader_bytes.cpp)
 target_link_libraries(sls_reader_bytes_tests PRIVATE sls_core doctest srt)

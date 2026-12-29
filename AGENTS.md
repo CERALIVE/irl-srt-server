@@ -61,6 +61,7 @@ ctest --test-dir build --output-on-failure
 | End of a publisher's stream, and its replacement | `CONFIGURATION.md` (when a publisher disconnects), ledger C8, `tests/test_publisher_goodbye.cpp` |
 | SRT calls on a worker thread (accept, read, write): none may block | Ledger C9, `tests/test_worker_never_waits.cpp` |
 | Reader byte totals: sample on the worker only | `CONFIGURATION.md` (HTTP stats), ledger C10, `tests/test_reader_bytes.cpp`, `tests/test_player_registry.cpp`, `tests/e2e/stats_snapshot.sh` |
+| Stream ID handshake checks | `CONFIGURATION.md` (Streamid routing), ledger C12, `tests/test_listener_handshake.cpp`, `tests/e2e/log_resilience.sh` |
 | Player kick, admission caps, log redaction and async logging | [Ledger Section E](docs/notes/upstream-hardfork-sls-ledger.md#section-e--fork-only-player-admission-and-logging); `CONFIGURATION.md`; `tests/e2e/player_admission.sh` |
 
 ## HARD RULES
@@ -78,3 +79,4 @@ ctest --test-dir build --output-on-failure
 - Relay TS opaquely: no receive modes, lossmaxttl tuning, audio-gap concealment, or per-source-IP connection limiter.
 - Remove transient upstream remotes before any push/PR; retain only origin.
 - Additional fork exception: keep the ledgered D2 stats POST interval fix and its loopback test together.
+- Register C12 format checks before listen on every port. If registration fails, warn and continue with post-accept checks (`tests/test_listener_fallback.cpp`). Use application codes from `srt/access_control.h` and leave authorization to the post-accept path.

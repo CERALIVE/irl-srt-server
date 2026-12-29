@@ -277,12 +277,6 @@ int CSLSListener::handler()
         return client_count;
     }
 
-    // Log stream ID at DEBUG level
-    if (sls_should_log_category(SLSLogCategory::CONNECTION, spdlog::level::debug))
-    {
-        spdlog::debug("[connection:{}] Received stream_id '{}' from {}:{}", session_id, sid, peer_name, peer_port);
-    }
-
     if (strlen(sid) == 0)
     {
         SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, error,
@@ -321,8 +315,8 @@ int CSLSListener::handler()
     }
     if (!sidValid)
     {
-        SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, error, "[connection:{}] Parse SID '{}' failed for {}:{}",
-                        session_id, sid, peer_name, peer_port);
+        SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, error, "[connection:{}] Parse SID failed for {}:{}",
+                        session_id, peer_name, peer_port);
         srt->libsrt_close();
         delete srt;
         return client_count;
@@ -330,8 +324,7 @@ int CSLSListener::handler()
     if (!sls_is_safe_name(host_name) || !sls_is_safe_name(app_name) || !sls_is_safe_name(stream_name))
     {
         SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, error,
-                        "[connection:{}] Refused SID '{}' from {}:{} — unsafe characters in host/app/stream",
-                        session_id, sid, peer_name, peer_port);
+                        "[connection:{}] Refused unsafe stream ID from {}:{}", session_id, peer_name, peer_port);
         srt->libsrt_close();
         delete srt;
         return client_count;
@@ -719,8 +712,8 @@ int CSLSListener::handler()
         if (!validated_sid_valid)
         {
             SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, error,
-                            "[{}] CSLSListener::handler, [{}:{:d}], validated stream_id '{}' has invalid format",
-                            fmt::ptr(this), peer_name, peer_port, sid);
+                            "[{}] CSLSListener::handler, [{}:{:d}], validated stream ID has invalid format",
+                            fmt::ptr(this), peer_name, peer_port);
             srt->libsrt_close();
             delete srt;
             return client_count;
@@ -730,9 +723,8 @@ int CSLSListener::handler()
         {
             SLS_REFUSAL_LOG(
                 SLSSecurityEvent::ADMISSION_REFUSAL, error,
-                "[{}] CSLSListener::handler, [{}:{:d}], refused validated stream_id '{}' — unsafe characters "
-                "in host/app/stream",
-                fmt::ptr(this), peer_name, peer_port, sid);
+                "[{}] CSLSListener::handler, [{}:{:d}], refused unsafe validated stream ID",
+                fmt::ptr(this), peer_name, peer_port);
             srt->libsrt_close();
             delete srt;
             return client_count;
@@ -897,9 +889,6 @@ int CSLSListener::handler()
     pub->set_stat_info_base(stat_info_obj);
 
     pub->set_http_url(m_http_url_role);
-    // Hand the publisher the shared negative-auth cache so a non-200 webhook
-    // response records this streamid for handshake-time rejection of repeats.
-    pub->set_auth_reject_cache(m_auth_reject_cache);
 
     spdlog::info("[{}] CSLSListener::handler, new pub={}, key_stream_name={}.", fmt::ptr(this), fmt::ptr(pub),
                  key_stream_name);

@@ -1,7 +1,6 @@
 #include "SLSListener.hpp"
 #include "SLSMapPublisher.hpp"
 #include "SLSMapRelay.hpp"
-#include "auth_reject_cache.hpp"
 #include "constants.hpp"
 #include "util.hpp"
 #include "spdlog/spdlog.h"
@@ -139,11 +138,6 @@ int CSLSListener::init_conf_app()
     m_player_key_rate_limit_window = player_key.rate_limit_window_ms;
     m_player_key_max_length = player_key.max_length;
     m_player_key_min_length = player_key.min_length;
-
-    // The cache itself is owned by CSLSManager and shared across listeners;
-    // set_ttl ignores a zero/unset value and keeps the 30s default.
-    if (m_auth_reject_cache)
-        m_auth_reject_cache->set_ttl(conf_server->auth_reject_cache_ttl);
 
     // Pending-authorization caps. Same sentinel convention as above: the conf
     // block is zeroed, so 0 means "unset".

@@ -45,8 +45,6 @@
 #include <thread>
 #include "SLSBitrateLimit.hpp"
 
-class AuthRejectCache;
-
 inline int64_t sls_steady_ms()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -273,10 +271,6 @@ public:
     virtual int get_peer_info(char *peer_name, int &peer_port);
 
     void set_http_url(const char *http_url);
-    // Inject the shared negative-auth cache. Only publisher roles receive a
-    // non-null cache; check_http_passed records a failed key here so the
-    // listener callback can reject its repeats at the next handshake.
-    void set_auth_reject_cache(std::shared_ptr<AuthRejectCache> cache);
     int on_connect();
     // Posts the close hook, once: at the goodbye for a role that drains, at
     // teardown otherwise.
@@ -567,9 +561,6 @@ protected:
     // Vetted destination address per m_push_urls entry, index-aligned. The
     // pusher dials this checked IP rather than re-resolving (DNS-rebinding SSRF).
     std::vector<sockaddr_storage> m_push_vetted_addrs;
-
-    // Shared negative-auth cache (publisher roles only; null otherwise).
-    std::shared_ptr<AuthRejectCache> m_auth_reject_cache;
 
     int handler_write_data();
     int handler_read_data(int64_t *last_read_time = NULL);

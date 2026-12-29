@@ -213,8 +213,19 @@ because none of them corresponds to a single legacy commit.
 | C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 | C9 | pending | `fix(core): never let a worker wait in accept or read` | `src/core/SLSSrt.cpp`, `src/core/SLSListenerHandler.cpp` | fix(core) | fork-only |
 | C10 | pending | `feat(metering): report sent and retransmitted bytes per reader` | `src/core/SLSRole.cpp`, `src/core/SLSPlayerRegistry.cpp`, `src/core/SLSPlayerRegistry.hpp`, `src/core/SLSManager.cpp` | feat(metering) | fork-only |
+| C12 | pending | `fix(core): install stream ID checks before listening` | `src/core/CMakeLists.txt`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListener.hpp`, `src/core/SLSLog.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSManager.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/auth_reject_cache.cpp` (deleted), `src/core/auth_reject_cache.hpp` (deleted), `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp`, `src/sls.conf` | fix(core) | fork-only |
 
-Row count: 10.
+Row count: 11.
+
+- **C12.** The pinned libsrt refuses hooks installed after listen and reserves
+  internal reject codes for itself. Register before listen and use application
+  reason 1400 for malformed IDs on HSv5. If registration fails, warn and keep
+  listening with post-accept validation. `tests/test_listener_fallback.cpp`
+  covers startup and reload. Remove the unused publisher denial cache and its unit tests, keeping
+  the old setting as a no-op. A denial can be temporary. Authorization stays
+  after accept. `tests/test_listener_handshake.cpp` covers both listener roles.
+  `tests/e2e/log_resilience.sh` drives worker refusals with an unknown app
+  and checks the combined peer and libsrt log budget with malformed IDs.
 
 - **C10.** Player rates and packet counts cannot tell how many bytes a reader
   used. The worker samples cumulative SRT bytes into the session snapshot.
@@ -368,31 +379,31 @@ Section E merged in PR #28 at `b6b1ad87f8d7354cb60e06d22fc7d43240f558a2`. The
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists forty-three files. The union of the `Port @ main`
+lists forty-eight files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same forty-three:
+C, D and E, restricted to `src/`, is the same forty-eight:
 
 | File | Recorded by |
 |------|-------------|
 | `src/core/AsyncHttpClient.cpp` | A3, C2, E3 |
 | `src/core/AsyncHttpClient.hpp` | E3 |
-| `src/core/CMakeLists.txt` | E (new sources) |
+| `src/core/CMakeLists.txt` | C12, E (new sources) |
 | `src/core/SLSEpollThread.cpp` | E10 |
 | `src/core/SLSGenerationSet.hpp` | E2 |
 | `src/core/SLSGroup.cpp` | C7, D2, E3, E4, E11 |
 | `src/core/SLSGroup.hpp` | C7, E4, E11 |
-| `src/core/SLSListener.hpp` | A5, C8, E3, E12 |
+| `src/core/SLSListener.hpp` | A5, C8, C12, E3, E12 |
 | `src/core/SLSListenerAuth.cpp` | E3, E6 |
-| `src/core/SLSListenerConfig.cpp` | C8, E3, E12 |
-| `src/core/SLSListenerCore.cpp` | A5, C8, E3 |
-| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, E1, E3, E5, E6 |
-| `src/core/SLSLog.cpp` | E5, E6 |
+| `src/core/SLSListenerConfig.cpp` | C8, C12, E3, E12 |
+| `src/core/SLSListenerCore.cpp` | A5, C8, C12, E3 |
+| `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C12, E1, E3, E5, E6 |
+| `src/core/SLSLog.cpp` | C12, E5, E6 |
 | `src/core/SLSLog.hpp` | E6 |
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
-| `src/core/SLSManager.cpp` | C7, C8, C10, E1, E2, E3, E4, E5, E6, E9 |
-| `src/core/SLSManager.hpp` | E1, E2, E4, E9 |
+| `src/core/SLSManager.cpp` | C7, C8, C10, C12, E1, E2, E3, E4, E5, E6, E9 |
+| `src/core/SLSManager.hpp` | C12, E1, E2, E4, E9 |
 | `src/core/SLSMapData.cpp` | C8 |
 | `src/core/SLSMapData.hpp` | C8 |
 | `src/core/SLSMapPublisher.cpp` | C8 |
@@ -405,17 +416,22 @@ C, D and E, restricted to `src/`, is the same forty-three:
 | `src/core/SLSPublisher.hpp` | A1, C8 |
 | `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
-| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, E1, E3, E6, E11 |
-| `src/core/SLSRole.hpp` | A3, C5, C7, C8, D2, E1, E3, E4, E11 |
+| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, C12, E1, E3, E6, E11 |
+| `src/core/SLSRole.hpp` | A3, C5, C7, C8, C12, D2, E1, E3, E4, E11 |
 | `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | C9, E6 |
 | `src/core/TSFileTimeReader.cpp` | A7 |
+| `src/core/auth_reject_cache.cpp` | C12 |
+| `src/core/auth_reject_cache.hpp` | C12 |
 | `src/core/common.cpp` | D2, E11 |
 | `src/core/conf.cpp` | D2, E8 |
 | `src/core/conf.hpp` | D2, E8 |
 | `src/core/constants.hpp` | C8 |
 | `src/core/sls_idle.hpp` | C1 |
+| `src/core/sls_sid.cpp` | C12 |
+| `src/core/sls_sid.hpp` | C12 |
+| `src/sls.conf` | C12 |
 | `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on

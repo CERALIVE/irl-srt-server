@@ -1,9 +1,11 @@
 #include "sls_sid.hpp"
 
+#include <arpa/inet.h>
 #include <cstring>
+#include <srt/access_control.h>
 #include <vector>
 
-#include "auth_reject_cache.hpp"
+#include "SLSLog.hpp"
 #include "common.hpp"
 
 using std::string;
@@ -70,43 +72,41 @@ bool sls_validate_sid_format(const char *sid)
            sls_is_safe_name(r->second.c_str());
 }
 
-int sls_publisher_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const struct sockaddr *peeraddr,
-                                  const char *streamid)
+static std::string numeric_peer(const sockaddr *peer)
 {
-    (void)hsversion;
-    (void)peeraddr;
-
-    if (!sls_validate_sid_format(streamid))
+    char ip[INET6_ADDRSTRLEN];
+    if (peer && peer->sa_family == AF_INET)
     {
-        // Any reject reason serializes on the wire as 1000 + reason, which the
-        // upstream relay's is_srt_handshake_reject also counts as defense in
-        // depth. ROGUE ("incorrect data in handshake") fits a malformed sid.
-        srt_setrejectreason(ns, SRT_REJ_ROGUE);
-        return -1;
+        const auto *v4 = reinterpret_cast<const sockaddr_in *>(peer);
+        if (inet_ntop(AF_INET, &v4->sin_addr, ip, sizeof(ip)))
+            return fmt::format("{}:{}", ip, ntohs(v4->sin_port));
     }
-
-    AuthRejectCache *cache = static_cast<AuthRejectCache *>(opaque);
-    if (cache != nullptr && cache->is_blocked(sls_canonical_sid_key(streamid)))
+    else if (peer && peer->sa_family == AF_INET6)
     {
-        srt_setrejectreason(ns, SRT_REJ_RESOURCE);
-        return -1;
+        const auto *v6 = reinterpret_cast<const sockaddr_in6 *>(peer);
+        if (inet_ntop(AF_INET6, &v6->sin6_addr, ip, sizeof(ip)))
+            return fmt::format("[{}]:{}", ip, ntohs(v6->sin6_port));
     }
-
-    return 0; // accept; the post-accept webhook still authorizes the key
+    return "unknown";
 }
 
-int sls_player_listen_callback(void *opaque, SRTSOCKET ns, int hsversion, const struct sockaddr *peeraddr,
-                               const char *streamid)
+static int check_streamid(SRTSOCKET ns, const sockaddr *peer, const char *streamid)
 {
-    (void)opaque;
-    (void)hsversion;
-    (void)peeraddr;
+    if (sls_validate_sid_format(streamid))
+        return 0;
 
-    if (!sls_validate_sid_format(streamid))
-    {
-        srt_setrejectreason(ns, SRT_REJ_ROGUE);
-        return -1;
-    }
+    srt_setrejectreason(ns, SRT_REJX_BAD_REQUEST);
+    SLS_REFUSAL_LOG(SLSSecurityEvent::ADMISSION_REFUSAL, warn, "[listener] Malformed stream ID | peer={}",
+                    numeric_peer(peer));
+    return -1;
+}
 
-    return 0; // accept; the post-accept handler resolves and authorizes
+int sls_publisher_listen_callback(void *, SRTSOCKET ns, int, const sockaddr *peer, const char *streamid)
+{
+    return check_streamid(ns, peer, streamid);
+}
+
+int sls_player_listen_callback(void *, SRTSOCKET ns, int, const sockaddr *peer, const char *streamid)
+{
+    return check_streamid(ns, peer, streamid);
 }

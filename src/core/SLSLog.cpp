@@ -395,6 +395,14 @@ void sls_libsrt_log_handler(void *opaque, int level, const char *file, int line,
     (void)file;
     (void)line;
     (void)area;
+    // The pinned libsrt emits both warnings after a refused handshake.
+    // Charge each line to the shared budget, not another admission event.
+    if (level == 4 && message &&
+        (strstr(message, "newConnection: connection rejected due to:") ||
+         strstr(message, "processConnectRequest: rsp(REJECT):")) &&
+        !sls_refusal_log_allowed())
+        return;
+
     // libsrt passes syslog severities: 2 crit, 3 err, 4 warning, 5 notice,
     // 6 info, 7 debug.
     spdlog::level::level_enum spd_level = spdlog::level::debug;

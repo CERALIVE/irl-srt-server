@@ -255,11 +255,6 @@ private:
     std::unique_ptr<CSLSRoleList> m_list_role;
     CSLSGroup *m_single_group;
 
-    // Process-wide negative-auth cache, shared (by shared_ptr) with every
-    // publisher listener and the roles they create. Held here so it outlives
-    // any listener whose handshake callback still references it via .get().
-    std::shared_ptr<AuthRejectCache> m_auth_reject_cache;
-
     // Owns this manager's configuration generation. Listeners, roles and relays
     // created in start() keep raw sls_conf_* pointers into this tree; holding
     // the reference-counted handle here keeps the tree alive for the manager's

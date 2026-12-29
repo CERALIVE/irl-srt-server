@@ -187,7 +187,7 @@ This deliberate fork patch was released on 2026-10-28 as
 **Security and hardening**
 
 - Listener wide SRT encryption via `srt_passphrase` and `srt_pbkeylen`, validated at listener start.
-- Handshake time rejection for streamid based DoS (`auth_reject_cache_ttl` negative cache on the canonical streamid).
+- Added `auth_reject_cache_ttl`. The pinned library refused the late hook registration, so repeat denials never took effect. The setting is now ignored.
 - Streamid sanitization: reject unsafe characters in host, app, and stream components; trim whitespace; reject URL significant characters.
 - Bounded and time gated auth, rate limit, and player key caches.
 - Constant time API key comparison on control endpoints.

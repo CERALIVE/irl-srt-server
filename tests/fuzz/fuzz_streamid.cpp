@@ -4,8 +4,7 @@
 // The streamid is attacker-controlled: it arrives in the SRT handshake before
 // any accept. sls_validate_sid_format must reject path separators, control
 // bytes, bare "."/".." and url-significant characters, and sls_canonical_sid_key
-// must collapse byte-variants of one logical streamid to a single cache key so a
-// misbehaving peer cannot bypass the negative-auth cache. This harness drives
+// must normalize equivalent spellings of one logical streamid. This harness drives
 // all of those on the raw fuzz bytes. It adds NO validation logic — it only
 // calls the shipping functions, so the rejection semantics stay exactly as is.
 #include <cstddef>
@@ -28,7 +27,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     // The security gate the publisher/player listen callbacks run pre-accept.
     sls_validate_sid_format(sid.c_str());
 
-    // Canonicalization used to build the negative-auth cache key.
+    // Normalize equivalent spellings.
     sls_canonical_sid_key(sid);
 
     return 0;

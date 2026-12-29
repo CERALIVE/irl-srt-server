@@ -37,8 +37,6 @@
 #include "SLSPushUrlValidator.hpp"
 #include "util.hpp"
 #include "SLSBitrateLimit.hpp"
-#include "auth_reject_cache.hpp"
-#include "sls_sid.hpp"
 #include "sls_idle.hpp"
 
 namespace
@@ -893,11 +891,6 @@ void CSLSRole::set_http_url(const char *http_url)
     m_http_auth_deadline_ms.store(0, std::memory_order_release);
 }
 
-void CSLSRole::set_auth_reject_cache(std::shared_ptr<AuthRejectCache> cache)
-{
-    m_auth_reject_cache = std::move(cache);
-}
-
 int CSLSRole::on_connect()
 {
     // No webhook configured is not an authorization failure. The caller now
@@ -1017,19 +1010,6 @@ int CSLSRole::check_http_passed()
             SLSSecurityEvent::AUTH_REFUSAL, error,
             "[{}] CSLSRole::check_http_client_response, http refused, invalid {} http_url='{}', status={}, error='{}'.",
             fmt::ptr(this), m_role_name, m_http_url, response.status_code, response.error);
-        // Negative-cache the streamid so a rotating client hammering the same
-        // bad key is rejected at the next handshake (no accept, no webhook).
-        // Only publisher roles carry a cache; key on the canonical streamid
-        // form (h/sls_app/r) so byte-level variants of the same logical
-        // streamid collide with the same cache entry.
-        //
-        // Only cache on an explicit auth-reject status (401/403): the key
-        // itself is bad, so blocking its repeats is correct. A transport
-        // failure (response.success == false) or a 5xx is the *backend*
-        // faltering, not the key, and caching those would lock a legitimate
-        // publisher out for the whole TTL on a single backend hiccup.
-        if (m_auth_reject_cache && response.success && (response.status_code == 401 || response.status_code == 403))
-            m_auth_reject_cache->record_failure(sls_canonical_sid_key(get_streamid()));
         invalid_srt();
         return SLS_ERROR;
     }

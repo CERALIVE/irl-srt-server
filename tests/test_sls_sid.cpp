@@ -84,9 +84,7 @@ TEST_CASE("sls_parse_streamid: null / empty input returns an empty map")
 TEST_CASE("sls_canonical_sid_key: byte variants of the same streamid collide")
 {
     // Trailing whitespace, k/v reordering, and the bare vs. standard form
-    // are all the same logical (h, sls_app, r) tuple. Negative-cache key
-    // collisions would let a misbehaving client bypass the reject cache,
-    // so all of these must reduce to the same canonical key.
+    // are all the same logical (h, sls_app, r) tuple.
     const std::string canon = sls_canonical_sid_key("#!::h=example.com,sls_app=live,r=feed1");
     CHECK(canon == sls_canonical_sid_key("#!::h=example.com , sls_app=live , r=feed1"));
     CHECK(canon == sls_canonical_sid_key("#!::sls_app=live,r=feed1,h=example.com"));

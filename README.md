@@ -13,6 +13,11 @@ This repository is the IRL focused fork of SLS. It adds SRTLA (bonded cellular) 
 per player session. Both include headers even after the SRT packet counters
 wrap. Sent bytes already include retransmissions.
 
+**Encoder packet size.** Set the SRT payload to 1316 bytes or a smaller
+multiple of 188. For both publishers and streams pulled from another server,
+an invalid size closes the input. The server discards the entire message
+without counting it and logs the size at most once per minute per stream.
+
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
 The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect
 reconnects. After 1,000 ms without media, both `bitrate` and the posted

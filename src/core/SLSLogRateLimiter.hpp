@@ -96,6 +96,7 @@ private:
     int64_t m_min_interval_ms; // After the first N, minimum ms between logged events
 
     std::unordered_map<std::string, EventStats> m_events;
+    int m_cleanup_counter{0};
     std::mutex m_mutex;
 
     /**

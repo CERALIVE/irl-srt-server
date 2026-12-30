@@ -5,7 +5,8 @@
 - **Server source follows upstream with ledgered fixes.** The hard-fork base is
   `a86dd8abd3659baea8ca8315bb4842410d4bc292` ("feat(core): list each stream's players in
   /stats and fix max_players"); that is also the last-merged upstream SHA, and the next
-  sync's merge base is computed from it. `git diff --stat <base>..HEAD -- src/` must print nothing
+  sync's merge base is computed from it. C13 rejects incomplete or oversized TS messages on publisher and puller inputs.
+  `git diff --stat <base>..HEAD -- src/` must print nothing
   beyond the ledgered rows (see below). Fork changes include the C7 publisher stats fix, the C8 publisher goodbye fix, the C9 frozen worker fix, C10 reader byte totals, the C11 listener backlog fix and the
   owner-approved, fork-only player admission and logging changes of ledger Section E
   (2026-11-06); they are never offered upstream.

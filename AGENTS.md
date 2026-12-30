@@ -78,6 +78,7 @@ ctest --test-dir build --output-on-failure
 - Release tags are immutable SemVer equal to PROJECT_VERSION; no CalVer, latest, moved tags, or auto-sync.
 - Publish only CI-green main ancestors at the exact validated SHA; verify both architecture gates and signed digest before tagging.
 - Relay TS opaquely: no receive modes, lossmaxttl tuning, audio-gap concealment, or per-source-IP connection limiter.
+- Ledger C13: read full live SRT messages for publishers and pullers. Reject sizes above 1316 or not divisible by 188 before counting or storing bytes. Keep the per-stream warning and `tests/test_dualstack_publisher.cpp`.
 - Remove transient upstream remotes before any push/PR; retain only origin.
 - Additional fork exception: keep the ledgered D2 stats POST interval fix and its loopback test together.
 - Register C12 format checks before listen on every port. If registration fails, warn and continue with post-accept checks (`tests/test_listener_fallback.cpp`). Use application codes from `srt/access_control.h` and leave authorization to the post-accept path.

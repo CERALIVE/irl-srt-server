@@ -481,7 +481,8 @@ int CSLSRole::close()
 
 int CSLSRole::handler_read_data(int64_t *last_read_time)
 {
-    char szData[TS_UDP_LEN];
+    // A short SRT read consumes the whole message but returns only the bytes copied.
+    char szData[SRT_LIVE_MAX_PLSIZE];
 
     if (SLS_OK != check_http_passed())
     {
@@ -494,7 +495,7 @@ int CSLSRole::handler_read_data(int64_t *last_read_time)
         return SLS_ERROR;
     }
     // read data
-    int n = m_srt->libsrt_read(szData, TS_UDP_LEN);
+    int n = m_srt->libsrt_read(szData, sizeof(szData));
     if (n <= 0)
     {
         // As on the write path: a publisher that stopped streaming or lost
@@ -530,12 +531,18 @@ int CSLSRole::handler_read_data(int64_t *last_read_time)
         return SLS_ERROR;
     }
 
-    // MPEG-TS over SRT always arrives as whole 188-byte packets. A non-188
-    // multiple means a corrupt or hostile sender; reject it so misaligned
-    // bytes never reach the length-driven parser.
-    if (n % TS_PACK_LEN != 0)
+    // Only complete groups of one to seven TS packets may advance media progress.
+    if (n > TS_UDP_LEN || n % TS_PACK_LEN != 0)
     {
-        spdlog::error("[{}] CSLSRole::handler_read_data, dropping non-188-aligned read n={:d}.", fmt::ptr(this), n);
+        // The limiter resets after (not at) the window boundary. Allow no repeats within it.
+        static CSLSLogRateLimiter payload_logs(60000, 1, 60001);
+        CSLSLogRateLimiter::EventStats stats{};
+        if (payload_logs.should_log(m_map_data_key, stats))
+        {
+            spdlog::warn("[{}] Dropping SRT message of {} bytes and closing input. "
+                         "Set encoder payload to {} bytes or a smaller multiple of {}.",
+                         fmt::ptr(this), n, TS_UDP_LEN, TS_PACK_LEN);
+        }
         invalid_srt();
         return SLS_ERROR;
     }

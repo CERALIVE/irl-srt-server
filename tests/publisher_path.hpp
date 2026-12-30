@@ -144,7 +144,8 @@ struct PublisherPath
     }
 
     // `to`: a port other than the first listener's.
-    SRTSOCKET connect(int family, int latency_ms = 0, const std::string &stream = "publish/live/fixture", int to = 0)
+    SRTSOCKET connect(int family, int latency_ms = 0, const std::string &stream = "publish/live/fixture", int to = 0,
+                      int payload_size = 0)
     {
         const uint16_t network_port = htons(static_cast<uint16_t>(to > 0 ? to : port));
         const SRTSOCKET caller = srt_create_socket();
@@ -153,6 +154,8 @@ struct PublisherPath
         const bool sender = true;
         REQUIRE(srt_setsockflag(caller, SRTO_CONNTIMEO, &timeout, sizeof(timeout)) == 0);
         REQUIRE(srt_setsockflag(caller, SRTO_SENDER, &sender, sizeof(sender)) == 0);
+        if (payload_size > 0)
+            REQUIRE(srt_setsockflag(caller, SRTO_PAYLOADSIZE, &payload_size, sizeof(payload_size)) == 0);
         if (latency_ms > 0)
             REQUIRE(srt_setsockflag(caller, SRTO_LATENCY, &latency_ms, sizeof(latency_ms)) == 0);
         REQUIRE(srt_setsockflag(caller, SRTO_STREAMID, stream.data(), stream.size()) == 0);

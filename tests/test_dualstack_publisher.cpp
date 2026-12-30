@@ -1,15 +1,100 @@
 #include "doctest.h"
 
 #include <arpa/inet.h>
+#include <algorithm>
 #include <chrono>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "SLSGroup.hpp"
 #include "SLSManager.hpp"
+#include "SLSPuller.hpp"
 #include "publisher_path.hpp"
+#include "spdlog/sinks/ostream_sink.h"
+
+TEST_CASE("publisher and puller store and count whole TS messages or refuse the entire message")
+{
+    for (const bool pull : {false, true})
+    {
+        for (const int size : {188, 1316, 1317, 1456})
+        {
+            CAPTURE(pull);
+            CAPTURE(size);
+            PublisherPath path;
+            path.open(" allow publish all;");
+            const auto stream = std::string(pull ? "publish/live/pull" : "publish/live/pub") + std::to_string(size);
+            path.client = path.connect(AF_INET, 0, stream, 0, SRT_LIVE_MAX_PLSIZE);
+            SRT_EPOLL_EVENT event{};
+            REQUIRE(srt_epoll_uwait(path.poll, &event, 1, 5000) == 1);
+            REQUIRE(event.fd == path.listener->get_fd());
+            REQUIRE(srt_epoll_remove_usock(path.poll, event.fd) == 0);
+
+            std::shared_ptr<CSLSRole> reader;
+            if (pull)
+            {
+                const auto fd = srt_accept(event.fd, nullptr, nullptr);
+                REQUIRE(fd != SRT_INVALID_SOCK);
+                auto socket = std::make_unique<CSLSSrt>();
+                REQUIRE(socket->libsrt_set_fd(fd) == SLS_OK);
+                reader = std::make_shared<CSLSPuller>();
+                REQUIRE(reader->set_srt(socket.release()) == SLS_OK);
+                reader->set_map_data(stream.c_str(), &path.data);
+                reader->set_idle_streams_timeout(-1);
+            }
+            else
+            {
+                REQUIRE(path.listener->handler() == 1);
+                reader = path.roles.pop();
+                REQUIRE(reader != nullptr);
+            }
+
+            // Anchor a viewer before sending so even a partial write is observable.
+            auto *key = reader->get_map_data_key();
+            REQUIRE(path.data.add(key) == SLS_OK);
+            SLSRecycleArrayID cursor{};
+            cursor.bFirst = true;
+            char stored[SRT_LIVE_MAX_PLSIZE]{};
+            REQUIRE(path.data.get(key, stored, sizeof(stored), &cursor) == 0);
+            const int events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
+            REQUIRE(srt_epoll_add_usock(path.poll, reader->get_fd(), &events) == 0);
+            const std::string payload(size, 'x');
+            REQUIRE(srt_sendmsg(path.client, payload.data(), size, -1, 1) == size);
+            REQUIRE(srt_epoll_uwait(path.poll, &event, 1, 5000) == 1);
+            REQUIRE((event.events & SRT_EPOLL_IN) != 0);
+
+            std::ostringstream captured;
+            auto previous = spdlog::default_logger();
+            auto log = std::make_shared<spdlog::logger>("payload", std::make_shared<spdlog::sinks::ostream_sink_mt>(captured));
+            log->set_pattern("%v");
+            log->set_level(spdlog::level::warn);
+            spdlog::set_default_logger(log);
+            const int result = reader->handler();
+            spdlog::set_default_logger(previous);
+
+            const bool accepted = size <= 1316;
+            const int expected = accepted ? size : 0;
+            CHECK(result == (accepted ? size : SLS_ERROR));
+            CHECK(reader->get_media_bytes_received() == static_cast<uint64_t>(expected));
+            CHECK(path.data.get(key, stored, sizeof(stored), &cursor) == expected);
+            const auto lines = captured.str();
+            if (accepted)
+            {
+                CHECK(std::string(stored, size) == payload);
+                CHECK(lines.empty());
+            }
+            else
+            {
+                CHECK(std::count(lines.begin(), lines.end(), '\n') == 1);
+                CHECK(lines.find(std::to_string(size) + " bytes") != std::string::npos);
+                CHECK(lines.find("1316") != std::string::npos);
+            }
+            reader->uninit();
+        }
+    }
+}
 
 TEST_CASE("bonded publisher stats distinguish connected silence from media progress across resets")
 {

@@ -1,15 +1,150 @@
 #include "doctest.h"
 
 #include <arpa/inet.h>
+#include <algorithm>
 #include <chrono>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "SLSGroup.hpp"
 #include "SLSManager.hpp"
+#include "SLSPublisher.hpp"
+#include "SLSPuller.hpp"
 #include "publisher_path.hpp"
+#include "spdlog/sinks/ostream_sink.h"
+
+TEST_CASE("publisher and puller store and count whole TS messages or refuse the entire message")
+{
+    for (const bool pull : {false, true})
+    {
+        struct Message
+        {
+            int size;
+            bool retry = false;
+        };
+        for (const Message message : {Message{188}, {1000}, {1316}, {1317}, {1456}, {1317, true}})
+        {
+            const int size = message.size;
+            const bool retry = message.retry;
+            CAPTURE(pull);
+            CAPTURE(size);
+            CAPTURE(retry);
+            PublisherPath path;
+            // The pinned dual-stack receive queue reserves IPv6 header space
+            // even for mapped IPv4 peers. Use native IPv4 for the full MTU.
+            const bool full_mtu = size == SRT_LIVE_MAX_PLSIZE;
+            struct IPv4Listener
+            {
+                SRTSOCKET fd = SRT_INVALID_SOCK;
+                ~IPv4Listener()
+                {
+                    if (fd != SRT_INVALID_SOCK)
+                        srt_close(fd);
+                }
+            } ipv4;
+            if (full_mtu)
+            {
+                REQUIRE(initialize_logger() == SLS_OK);
+                REQUIRE(srt_startup() == 0);
+                ipv4.fd = srt_create_socket();
+                REQUIRE(ipv4.fd != SRT_INVALID_SOCK);
+                sockaddr_in address{};
+                address.sin_family = AF_INET;
+                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                auto *addr = reinterpret_cast<sockaddr *>(&address);
+                int len = sizeof(address);
+                REQUIRE(srt_bind(ipv4.fd, addr, len) == 0);
+                REQUIRE(srt_getsockname(ipv4.fd, addr, &len) == 0);
+                path.port = ntohs(address.sin_port);
+                REQUIRE(srt_listen(ipv4.fd, 1) == 0);
+                path.poll = srt_epoll_create();
+                REQUIRE(path.poll >= 0);
+                const int listen_events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
+                REQUIRE(srt_epoll_add_usock(path.poll, ipv4.fd, &listen_events) == 0);
+            }
+            else
+                path.open(" allow publish all;");
+            const auto stream = std::string(pull ? "publish/live/pull" : "publish/live/pub") + std::to_string(size);
+            path.client = path.connect(AF_INET, 0, stream, 0, SRT_LIVE_MAX_PLSIZE);
+            SRT_EPOLL_EVENT event{};
+            REQUIRE(srt_epoll_uwait(path.poll, &event, 1, 5000) == 1);
+            REQUIRE(event.fd == (full_mtu ? ipv4.fd : path.listener->get_fd()));
+            REQUIRE(srt_epoll_remove_usock(path.poll, event.fd) == 0);
+
+            std::shared_ptr<CSLSRole> reader;
+            if (pull || full_mtu)
+            {
+                const auto fd = srt_accept(event.fd, nullptr, nullptr);
+                REQUIRE(fd != SRT_INVALID_SOCK);
+                auto socket = std::make_unique<CSLSSrt>();
+                REQUIRE(socket->libsrt_set_fd(fd) == SLS_OK);
+                if (pull)
+                    reader = std::make_shared<CSLSPuller>();
+                else
+                    reader = std::make_shared<CSLSPublisher>();
+                REQUIRE(reader->init() == SLS_OK);
+                REQUIRE(reader->set_srt(socket.release()) == SLS_OK);
+                reader->set_map_data(stream.c_str(), &path.data);
+                reader->set_idle_streams_timeout(-1);
+            }
+            else
+            {
+                REQUIRE(path.listener->handler() == 1);
+                reader = path.roles.pop();
+                REQUIRE(reader != nullptr);
+            }
+
+            // Anchor a viewer before sending so even a partial write is observable.
+            auto *key = reader->get_map_data_key();
+            REQUIRE(path.data.add(key) == SLS_OK);
+            SLSRecycleArrayID cursor{};
+            cursor.bFirst = true;
+            char stored[SRT_LIVE_MAX_PLSIZE]{};
+            REQUIRE(path.data.get(key, stored, sizeof(stored), &cursor) == 0);
+            const int events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
+            REQUIRE(srt_epoll_add_usock(path.poll, reader->get_fd(), &events) == 0);
+            const std::string payload(size, 'x');
+            REQUIRE(srt_sendmsg(path.client, payload.data(), size, -1, 1) == size);
+            REQUIRE(srt_epoll_uwait(path.poll, &event, 1, 5000) == 1);
+            REQUIRE((event.events & SRT_EPOLL_IN) != 0);
+
+            std::ostringstream captured;
+            auto previous = spdlog::default_logger();
+            auto log =
+                std::make_shared<spdlog::logger>("payload", std::make_shared<spdlog::sinks::ostream_sink_mt>(captured));
+            log->set_pattern("%v");
+            log->set_level(spdlog::level::warn);
+            spdlog::set_default_logger(log);
+            const int result = reader->handler();
+            spdlog::set_default_logger(previous);
+
+            const bool accepted = size == 188 || size == 1316;
+            const int expected = accepted ? size : 0;
+            CHECK(result == (accepted ? size : SLS_ERROR));
+            CHECK(reader->get_media_bytes_received() == static_cast<uint64_t>(expected));
+            CHECK(path.data.get(key, stored, sizeof(stored), &cursor) == expected);
+            const auto lines = captured.str();
+            if (accepted)
+            {
+                CHECK(std::string(stored, size) == payload);
+                CHECK(lines.empty());
+            }
+            else if (retry)
+                CHECK(lines.empty());
+            else
+            {
+                CHECK(std::count(lines.begin(), lines.end(), '\n') == 1);
+                CHECK(lines.find(std::to_string(size) + " bytes") != std::string::npos);
+                CHECK(lines.find("1316") != std::string::npos);
+                CHECK(lines.find("stream=" + stream + ",") != std::string::npos);
+            }
+            reader->uninit();
+        }
+    }
+}
 
 TEST_CASE("bonded publisher stats distinguish connected silence from media progress across resets")
 {

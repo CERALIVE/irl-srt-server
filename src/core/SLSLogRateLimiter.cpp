@@ -38,10 +38,9 @@ bool CSLSLogRateLimiter::should_log(const std::string &key, EventStats &stats)
     int64_t current_time_ms = sls_gettime_ms();
 
     // Cleanup old entries periodically (every 100 events)
-    static int cleanup_counter = 0;
-    if (++cleanup_counter >= 100)
+    if (++m_cleanup_counter >= 100)
     {
-        cleanup_counter = 0;
+        m_cleanup_counter = 0;
         cleanup_old_entries(current_time_ms);
     }
 

@@ -256,7 +256,7 @@ int CSLSClient::write_data_handler()
 
 int CSLSClient::read_data_handler()
 {
-    char szData[TS_UDP_LEN];
+    char szData[SRT_LIVE_MAX_PLSIZE];
     SRTSOCKET read_socks[1];
     SRTSOCKET write_socks[1];
     int read_len = 0;
@@ -293,7 +293,7 @@ int CSLSClient::read_data_handler()
         }
 
         // read data
-        int n = m_srt->libsrt_read(szData, TS_UDP_LEN);
+        int n = m_srt->libsrt_read(szData, sizeof(szData));
         if (n <= 0)
         {
             spdlog::error("[{}] CSLSClient::read_data_handler, libsrt_read failure, n={:d} expect {:d}.",
@@ -320,7 +320,13 @@ int CSLSClient::read_data_handler()
         }
         if (m_out_file >= 0)
         {
-            ::write(m_out_file, szData, TS_UDP_LEN);
+            const ssize_t written = ::write(m_out_file, szData, n);
+            if (written != n)
+            {
+                spdlog::error("[{}] CSLSClient::read_data_handler, wrote {:d} of {:d} bytes to file='{}', stopping.",
+                              fmt::ptr(this), written, n, m_out_file_name);
+                return SLS_ERROR;
+            }
         }
         m_data_count += n;
         int64_t cur_tm = sls_gettime_ms();

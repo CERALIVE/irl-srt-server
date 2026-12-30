@@ -215,8 +215,33 @@ because none of them corresponds to a single legacy commit.
 | C10 | pending | `feat(metering): report sent and retransmitted bytes per reader` | `src/core/SLSRole.cpp`, `src/core/SLSPlayerRegistry.cpp`, `src/core/SLSPlayerRegistry.hpp`, `src/core/SLSManager.cpp` | feat(metering) | fork-only |
 | C11 | pending | `fix(core): accept callers queued before listener registration` | `src/core/SLSListener.hpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerAuth.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSLog.cpp`, `src/core/conf.cpp`, `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp` | fix(core) | fork-only |
 | C12 | pending | `fix(core): install stream ID checks before listening` | `src/core/CMakeLists.txt`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListener.hpp`, `src/core/SLSLog.cpp`, `src/core/SLSLog.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSManager.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/auth_reject_cache.cpp` (deleted), `src/core/auth_reject_cache.hpp` (deleted), `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp`, `src/sls.conf` | fix(core) | fork-only |
+| C13 | pending | `fix(core): refuse publisher messages the server would cut` | `src/core/SLSRole.cpp`, `src/core/SLSLogRateLimiter.cpp`, `src/core/SLSLogRateLimiter.hpp` | fix(core) | fork-only |
+| C14 | pending | `fix(client): record exactly the bytes received` | `src/core/SLSClient.cpp` | fix(client) | fork-only |
 
-Row count: 12.
+Row count: 14.
+
+- **C14 (owner approval, 2026-12-26).** `srt_client` read at most 1316
+  bytes of a message and always wrote 1316 bytes, so a recording held
+  unrelated bytes after a short message and lost the end of a long one.
+  It now reads up to 1456 bytes and writes what it received. It ignored
+  failed writes. Now it logs the failure and stops.
+  `tests/test_client_recording.cpp` compares the file with one message of
+  each size from one to seven TS packets and one of 1456 bytes, and
+  records to `/dev/full` for the failure.
+- **C13 (owner approval, 2026-12-26).** A 1316-byte receive buffer
+  hid oversized messages: SRT returned a prefix that looked like seven
+  complete TS packets. Publishers and pullers now read up to 1456 bytes
+  and reject the whole message before counting or storing it if it exceeds
+  1316 bytes or is not a multiple of 188. The size warning names the stream
+  and has its own one-minute limit per stream. It replaces the error that
+  every misaligned message logged before. Each limiter owns its cleanup
+  counter so workers never update a shared counter under different locks.
+  On publisher ports, messages above 1452 bytes are dropped by the SRT
+  library first: a dual-stack socket has room for 1500 minus 48 bytes. The
+  server then closes the connection as silent and cannot log the size.
+  Pulled streams are dialed over IPv4 and receive all 1456 bytes.
+  `tests/test_dualstack_publisher.cpp` checks bytes, counters and warnings
+  at 188, 1000, 1316, 1317 and 1456 bytes and on a reconnect.
 
 - **C12.** The pinned libsrt refuses hooks installed after listen and reserves
   internal reject codes for itself. Register before listen and use application
@@ -409,15 +434,16 @@ The original Section E changes (E1 through E12) merged in PR #28 at `b6b1ad87f8d
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists forty-eight files. The union of the `Port @ main`
+lists fifty-one files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same forty-eight:
+C, D and E, restricted to `src/`, is the same fifty-one:
 
 | File | Recorded by |
 |------|-------------|
 | `src/core/AsyncHttpClient.cpp` | A3, C2, E3 |
 | `src/core/AsyncHttpClient.hpp` | E3 |
 | `src/core/CMakeLists.txt` | C12, E (new sources) |
+| `src/core/SLSClient.cpp` | C14 |
 | `src/core/SLSEpollThread.cpp` | E10 |
 | `src/core/SLSGenerationSet.hpp` | E2 |
 | `src/core/SLSGroup.cpp` | C7, D2, E3, E4, E11 |
@@ -429,6 +455,8 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/SLSListenerHandler.cpp` | A3, A5, A6, C3, C8, C9, C11, C12, E1, E3, E5, E6, E13 |
 | `src/core/SLSLog.cpp` | C11, C12, E5, E6, E13 |
 | `src/core/SLSLog.hpp` | C12, E6, E13 |
+| `src/core/SLSLogRateLimiter.cpp` | C13 |
+| `src/core/SLSLogRateLimiter.hpp` | C13 |
 | `src/core/SLSLogRedact.cpp` | E5 |
 | `src/core/SLSLogRedact.hpp` | E5 |
 | `src/core/SLSLogSink.hpp` | E5, E6 |
@@ -446,7 +474,7 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/SLSPublisher.hpp` | A1, C8 |
 | `src/core/SLSPushUrlValidator.cpp` | D2 |
 | `src/core/SLSPusher.cpp` | D1 |
-| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, C12, E1, E3, E4, E6, E11 |
+| `src/core/SLSRole.cpp` | A3, C1, C4, C7, C8, C10, C12, C13, E1, E3, E4, E6, E11 |
 | `src/core/SLSRole.hpp` | A3, C5, C7, C8, C12, D2, E1, E3, E4, E11 |
 | `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |

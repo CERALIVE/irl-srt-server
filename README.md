@@ -13,6 +13,15 @@ This repository is the IRL focused fork of SLS. It adds SRTLA (bonded cellular) 
 per player session. Both include headers even after the SRT packet counters
 wrap. Sent bytes already include retransmissions.
 
+**Encoder packet size.** Set the SRT payload to 1316 bytes or a smaller
+multiple of 188. For both publishers and streams pulled from another server,
+any other size closes the input. The server discards the entire message
+without counting it and logs the stream and size at most once per minute per
+stream. There is one exception. On publisher ports the SRT library drops
+messages above 1452 bytes before the server reads them. The server then closes
+the connection as silent, by default after the latency plus 3 seconds, and
+cannot log the size.
+
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
 The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect
 reconnects. After 1,000 ms without media, both `bitrate` and the posted
@@ -294,6 +303,8 @@ There is a test tool in SLS which can be used as a performance test. It has no c
 ```bash
 ./srt_client -r srt://[your.sls.ip]:8080?streamid=live.sls/live/test -o [the full file name of ts file to save]
 ```
+
+The client writes exactly the bytes of each message it receives. If a write fails, it logs an error and stops.
 
 ## Use SLS with docker
 

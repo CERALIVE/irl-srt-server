@@ -70,7 +70,7 @@ ctest --test-dir build --output-on-failure
 - Use installed SYSTEM libsrt; no srt submodule. The production/CI install must use the pinned CERALIVE/srt release.
 - Keep submodules: spdlog, json, thread-pool, cpp-httplib, CxxUrl.
 - Canonical/default branch is `main`; preserve `legacy` history, never force-push or delete it.
-- Server source stays upstream except ledgered, tested security ports, the C7 publisher stats fix, the C8 publisher goodbye fix (owner request, 2026-12-26), the C9 frozen worker fix, C10 reader byte totals, the C11 listener backlog fix, the D1 relay readiness fix and the owner-approved Section E changes (2026-11-06); this fork does not offer fixes upstream (owner decision, 2026-10-28).
+- Server source stays upstream except ledgered, tested security ports, the C7 publisher stats fix, the C8 publisher goodbye fix (owner request, 2026-12-26), the C9 frozen worker fix, C10 reader byte totals, the C11 listener backlog fix, the C13 message size check, the C14 client recording fix, the D1 relay readiness fix and the owner-approved Section E changes (2026-11-06); this fork does not offer fixes upstream (owner decision, 2026-10-28).
 - Keep all four libsrt pin inputs aligned; pair server and device libsrt release pins and reject retired SHAs.
 - Socket option numbers 118, 119 and 120 are ABI; never renumber them or add a compat shim to SLS.
 - Stock-libsrt negative CI passes only on SRTO_SRTLAPATCHES compile failure; never add a source fallback.
@@ -78,6 +78,8 @@ ctest --test-dir build --output-on-failure
 - Release tags are immutable SemVer equal to PROJECT_VERSION; no CalVer, latest, moved tags, or auto-sync.
 - Publish only CI-green main ancestors at the exact validated SHA; verify both architecture gates and signed digest before tagging.
 - Relay TS opaquely: no receive modes, lossmaxttl tuning, audio-gap concealment, or per-source-IP connection limiter.
+- Ledger C13: read full live SRT messages for publishers and pullers. Reject sizes above 1316 or not divisible by 188 before counting or storing bytes. Keep the per-stream warning and `tests/test_dualstack_publisher.cpp`.
+- Ledger C14: `srt_client` must record exactly the bytes of each message and stop if a write fails (`tests/test_client_recording.cpp`).
 - Remove transient upstream remotes before any push/PR; retain only origin.
 - Additional fork exception: keep the ledgered D2 stats POST interval fix and its loopback test together.
 - Register C12 format checks before listen on every port. If registration fails, warn and continue with post-accept checks (`tests/test_listener_fallback.cpp`). Use application codes from `srt/access_control.h` and leave authorization to the post-accept path.

@@ -14,6 +14,7 @@ per player session. Both include headers even after the SRT packet counters
 wrap. Sent bytes already include retransmissions.
 
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
+Optional `videoPicturesReceived` counts H.264 or HEVC picture starts, not decoded frames.
 The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect
 reconnects. After 1,000 ms without media, both `bitrate` and the posted
 `kbitrate` read zero even if the socket stays open. See [HTTP stats](CONFIGURATION.md#http-stats-and-control-api).

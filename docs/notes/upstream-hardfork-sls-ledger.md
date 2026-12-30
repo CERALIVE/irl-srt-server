@@ -209,7 +209,7 @@ because none of them corresponds to a single legacy commit.
 | C4 | `9dd6cdb` | `port(sls): fix(core): document the destructor VirtualCall suppression` | `src/core/SLSRole.cpp` | fix(core) | port |
 | C5 | `acfb5e5` | `style(core): drop stray blank lines flagged by the clang-format gate` | `src/core/SLSRole.hpp`, `src/core/SLSRoleList.cpp` | style | style-only (whitespace) |
 | C6 | `3c88a1c` | `style(core): join the prune_locked lambda brace for clang-format 14` | `src/core/SLSPlayerRegistry.cpp` | style | style-only (whitespace) |
-| C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
+| C7 | pending | `fix(stats): report publisher media progress and expire silent bitrate` | `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSGroup.cpp`, `src/core/SLSGroup.hpp`, `src/core/SLSTimecode.cpp`, `src/core/SLSTimecode.hpp`, `src/srt-live-server.cpp` | fix(stats) | fork-only |
 | C8 | pending | `fix(core): deliver held media after a publisher's goodbye` | `src/core/SLSPublisher.cpp`, `src/core/SLSPublisher.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/SLSListener.hpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSManager.cpp`, `src/core/SLSMapPublisher.cpp`, `src/core/SLSMapPublisher.hpp`, `src/core/SLSMapData.cpp`, `src/core/SLSMapData.hpp`, `src/core/SLSRoleList.cpp`, `src/core/constants.hpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 | C9 | pending | `fix(core): never let a worker wait in accept or read` | `src/core/SLSSrt.cpp`, `src/core/SLSListenerHandler.cpp` | fix(core) | fork-only |
 | C10 | pending | `feat(metering): report sent and retransmitted bytes per reader` | `src/core/SLSRole.cpp`, `src/core/SLSPlayerRegistry.cpp`, `src/core/SLSPlayerRegistry.hpp`, `src/core/SLSManager.cpp` | feat(metering) | fork-only |
@@ -272,6 +272,8 @@ Row count: 12.
   before media, during delivery, through silence, on resumption and across a
   same-key reconnect. `tests/test_thread_races.cpp` covers monotonic expiry,
   posted rates, backlog duration and concurrent reads.
+  The publisher also reports cumulative first-slice observations in HTTP stats.
+  `tests/test_timecode.cpp` covers picture detection without timecode SEI.
 - **C8 (owner request, 2026-12-26).** A goodbye closed the publisher at once and
   threw away what SRT held for the latency window. The publisher now drains:
   its worker tick reads each held packet when it is due, for at most the
@@ -409,9 +411,9 @@ The original Section E changes (E1 through E12) merged in PR #28 at `b6b1ad87f8d
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists forty-eight files. The union of the `Port @ main`
+lists fifty files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same forty-eight:
+C, D and E, restricted to `src/`, is the same fifty:
 
 | File | Recorded by |
 |------|-------------|
@@ -451,6 +453,8 @@ C, D and E, restricted to `src/`, is the same forty-eight:
 | `src/core/SLSRoleList.cpp` | C5, C8, E3, E4 |
 | `src/core/SLSRoleList.hpp` | E3, E4 |
 | `src/core/SLSSrt.cpp` | C9, E6 |
+| `src/core/SLSTimecode.cpp` | C7 |
+| `src/core/SLSTimecode.hpp` | C7 |
 | `src/core/TSFileTimeReader.cpp` | A7 |
 | `src/core/auth_reject_cache.cpp` | C12 |
 | `src/core/auth_reject_cache.hpp` | C12 |

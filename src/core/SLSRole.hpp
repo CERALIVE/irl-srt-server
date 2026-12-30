@@ -33,6 +33,7 @@
 #include "SLSRole.hpp"
 #include "SLSSrt.hpp"
 #include "SLSMapData.hpp"
+#include "SLSTimecode.hpp"
 #include "SLSPlayerRegistry.hpp"
 #include "conf.hpp"
 #include "SLSLock.hpp"
@@ -296,6 +297,10 @@ public:
     {
         return m_media_bytes_received.load(std::memory_order_relaxed);
     }
+    uint64_t get_video_pictures_received() const
+    {
+        return m_video_pictures_received.load(std::memory_order_relaxed);
+    }
     int get_uptime();
     int get_latency()
     {
@@ -402,6 +407,8 @@ protected:
     // Steady clock for rate expiry only. Takeover and idle checks use wall time below.
     std::atomic<int64_t> m_last_media_ms{-1};
     std::atomic<uint64_t> m_media_bytes_received{0};
+    ts_picture_state m_picture_state{};
+    std::atomic<uint64_t> m_video_pictures_received{0};
     int m_idle_streams_timeout; // unit: s, -1: unlimited
     // Probation window (ms) before a publisher that has never delivered media
     // is reaped. 0 = disabled. Only set on accept-path publishers.

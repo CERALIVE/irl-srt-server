@@ -548,6 +548,8 @@ int CSLSRole::handler_read_data(int64_t *last_read_time)
     // ingest port, and it ends first-data probation in check_idle_streams_duration.
     m_last_recv_data_tm.store(m_invalid_begin_tm, std::memory_order_relaxed);
     m_media_bytes_received.fetch_add(n, std::memory_order_relaxed);
+    const auto pictures = sls_ts_scan_pictures(reinterpret_cast<const uint8_t *>(szData), n, m_picture_state);
+    m_video_pictures_received.store(pictures, std::memory_order_relaxed);
 
     // Check bitrate limiting if enabled
     if (m_bitrate_limiter)

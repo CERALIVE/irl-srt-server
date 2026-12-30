@@ -513,6 +513,8 @@ json CSLSManager::create_json_stats_for_publisher(CSLSRole *role, int clear)
     ret["bitrate"] = role->get_bitrate();
     ret["connectionId"] = role->get_connection_id();
     ret["mediaBytesReceived"] = role->get_media_bytes_received();
+    if (const auto pictures = role->get_video_pictures_received())
+        ret["videoPicturesReceived"] = pictures;
     ret["uptime"] = role->get_uptime();   // in seconds
     ret["latency"] = role->get_latency(); // in milliseconds
     // Publisher ring-buffer overruns (writer lapped a slow subscriber).

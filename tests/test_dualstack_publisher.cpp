@@ -23,9 +23,9 @@ TEST_CASE("publisher and puller store and count whole TS messages or refuse the 
         struct Message
         {
             int size;
-            bool retry;
+            bool retry = false;
         };
-        for (const Message message : {Message{188, false}, {1316, false}, {1317, false}, {1456, false}, {1317, true}})
+        for (const Message message : {Message{188}, {1000}, {1316}, {1317}, {1456}, {1317, true}})
         {
             const int size = message.size;
             const bool retry = message.retry;
@@ -121,7 +121,7 @@ TEST_CASE("publisher and puller store and count whole TS messages or refuse the 
             const int result = reader->handler();
             spdlog::set_default_logger(previous);
 
-            const bool accepted = size <= 1316;
+            const bool accepted = size == 188 || size == 1316;
             const int expected = accepted ? size : 0;
             CHECK(result == (accepted ? size : SLS_ERROR));
             CHECK(reader->get_media_bytes_received() == static_cast<uint64_t>(expected));
@@ -139,6 +139,7 @@ TEST_CASE("publisher and puller store and count whole TS messages or refuse the 
                 CHECK(std::count(lines.begin(), lines.end(), '\n') == 1);
                 CHECK(lines.find(std::to_string(size) + " bytes") != std::string::npos);
                 CHECK(lines.find("1316") != std::string::npos);
+                CHECK(lines.find("stream=" + stream + ",") != std::string::npos);
             }
             reader->uninit();
         }

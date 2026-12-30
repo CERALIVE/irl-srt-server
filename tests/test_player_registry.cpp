@@ -84,11 +84,16 @@ TEST_CASE("PlayerRegistry: list reports uptime and the worker's latest stats")
 
 TEST_CASE("player ids: the client id is stable per IP and does not contain it")
 {
-    const std::string id = sls_player_client_id("203.0.113.7");
-    CHECK(id.size() == 16);
-    CHECK(id == sls_player_client_id("203.0.113.7"));
-    CHECK(id != sls_player_client_id("203.0.113.8"));
-    CHECK(id.find("203") == std::string::npos);
+    for (const char *ip : {"203.0.113.7", "2001:db8::7"})
+    {
+        const std::string id = sls_player_client_id(ip);
+        CHECK(id.size() == 16);
+        CHECK(id == sls_player_client_id(ip));
+        // Individual octets can occur by chance in a hexadecimal ID.
+        CHECK(id.find(ip) == std::string::npos);
+        CHECK(id.find_first_not_of("0123456789abcdef") == std::string::npos);
+    }
+    CHECK(sls_player_client_id("203.0.113.7") != sls_player_client_id("203.0.113.8"));
 }
 
 TEST_CASE("player ids: the key id is a SHA-256 prefix and empty without a key")

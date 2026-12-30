@@ -539,9 +539,9 @@ int CSLSRole::handler_read_data(int64_t *last_read_time)
         CSLSLogRateLimiter::EventStats stats{};
         if (payload_logs.should_log(m_map_data_key, stats))
         {
-            spdlog::warn("[{}] Dropping SRT message of {} bytes and closing input. "
-                         "Set encoder payload to {} bytes or a smaller multiple of {}.",
-                         fmt::ptr(this), n, TS_UDP_LEN, TS_PACK_LEN);
+            spdlog::warn("[{}] CSLSRole::handler_read_data, stream={}, dropping SRT message of {} bytes and closing "
+                         "input. Set encoder payload to {} bytes or a smaller multiple of {}.",
+                         fmt::ptr(this), m_map_data_key, n, TS_UDP_LEN, TS_PACK_LEN);
         }
         invalid_srt();
         return SLS_ERROR;

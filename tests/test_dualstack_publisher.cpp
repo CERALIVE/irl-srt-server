@@ -11,6 +11,7 @@
 
 #include "SLSGroup.hpp"
 #include "SLSManager.hpp"
+#include "SLSPublisher.hpp"
 #include "SLSPuller.hpp"
 #include "publisher_path.hpp"
 #include "spdlog/sinks/ostream_sink.h"
@@ -19,27 +20,72 @@ TEST_CASE("publisher and puller store and count whole TS messages or refuse the 
 {
     for (const bool pull : {false, true})
     {
-        for (const int size : {188, 1316, 1317, 1456})
+        struct Message
         {
+            int size;
+            bool retry;
+        };
+        for (const Message message : {Message{188, false}, {1316, false}, {1317, false}, {1456, false}, {1317, true}})
+        {
+            const int size = message.size;
+            const bool retry = message.retry;
             CAPTURE(pull);
             CAPTURE(size);
+            CAPTURE(retry);
             PublisherPath path;
-            path.open(" allow publish all;");
+            // The pinned dual-stack receive queue reserves IPv6 header space
+            // even for mapped IPv4 peers. Use native IPv4 for the full MTU.
+            const bool full_mtu = size == SRT_LIVE_MAX_PLSIZE;
+            struct IPv4Listener
+            {
+                SRTSOCKET fd = SRT_INVALID_SOCK;
+                ~IPv4Listener()
+                {
+                    if (fd != SRT_INVALID_SOCK)
+                        srt_close(fd);
+                }
+            } ipv4;
+            if (full_mtu)
+            {
+                REQUIRE(initialize_logger() == SLS_OK);
+                REQUIRE(srt_startup() == 0);
+                ipv4.fd = srt_create_socket();
+                REQUIRE(ipv4.fd != SRT_INVALID_SOCK);
+                sockaddr_in address{};
+                address.sin_family = AF_INET;
+                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                auto *addr = reinterpret_cast<sockaddr *>(&address);
+                int len = sizeof(address);
+                REQUIRE(srt_bind(ipv4.fd, addr, len) == 0);
+                REQUIRE(srt_getsockname(ipv4.fd, addr, &len) == 0);
+                path.port = ntohs(address.sin_port);
+                REQUIRE(srt_listen(ipv4.fd, 1) == 0);
+                path.poll = srt_epoll_create();
+                REQUIRE(path.poll >= 0);
+                const int listen_events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
+                REQUIRE(srt_epoll_add_usock(path.poll, ipv4.fd, &listen_events) == 0);
+            }
+            else
+                path.open(" allow publish all;");
             const auto stream = std::string(pull ? "publish/live/pull" : "publish/live/pub") + std::to_string(size);
             path.client = path.connect(AF_INET, 0, stream, 0, SRT_LIVE_MAX_PLSIZE);
             SRT_EPOLL_EVENT event{};
             REQUIRE(srt_epoll_uwait(path.poll, &event, 1, 5000) == 1);
-            REQUIRE(event.fd == path.listener->get_fd());
+            REQUIRE(event.fd == (full_mtu ? ipv4.fd : path.listener->get_fd()));
             REQUIRE(srt_epoll_remove_usock(path.poll, event.fd) == 0);
 
             std::shared_ptr<CSLSRole> reader;
-            if (pull)
+            if (pull || full_mtu)
             {
                 const auto fd = srt_accept(event.fd, nullptr, nullptr);
                 REQUIRE(fd != SRT_INVALID_SOCK);
                 auto socket = std::make_unique<CSLSSrt>();
                 REQUIRE(socket->libsrt_set_fd(fd) == SLS_OK);
-                reader = std::make_shared<CSLSPuller>();
+                if (pull)
+                    reader = std::make_shared<CSLSPuller>();
+                else
+                    reader = std::make_shared<CSLSPublisher>();
+                REQUIRE(reader->init() == SLS_OK);
                 REQUIRE(reader->set_srt(socket.release()) == SLS_OK);
                 reader->set_map_data(stream.c_str(), &path.data);
                 reader->set_idle_streams_timeout(-1);
@@ -67,7 +113,8 @@ TEST_CASE("publisher and puller store and count whole TS messages or refuse the 
 
             std::ostringstream captured;
             auto previous = spdlog::default_logger();
-            auto log = std::make_shared<spdlog::logger>("payload", std::make_shared<spdlog::sinks::ostream_sink_mt>(captured));
+            auto log =
+                std::make_shared<spdlog::logger>("payload", std::make_shared<spdlog::sinks::ostream_sink_mt>(captured));
             log->set_pattern("%v");
             log->set_level(spdlog::level::warn);
             spdlog::set_default_logger(log);
@@ -85,6 +132,8 @@ TEST_CASE("publisher and puller store and count whole TS messages or refuse the 
                 CHECK(std::string(stored, size) == payload);
                 CHECK(lines.empty());
             }
+            else if (retry)
+                CHECK(lines.empty());
             else
             {
                 CHECK(std::count(lines.begin(), lines.end(), '\n') == 1);

@@ -935,13 +935,13 @@ uint64_t sls_ts_scan_pictures(const uint8_t *data, int len, ts_picture_state &st
                 continue;
             if (st.codec == SLS_TC_CODEC_H264)
             {
-                const int type = (st.prefix >> 8) & 31;
+                const auto type = (st.prefix >> 8) & 31;
                 if (((st.prefix >> 16) & 0xffffff) != 1 || (st.prefix & 0x8000) || (type != 1 && type != 5))
                     continue;
             }
             else
             {
-                const int type = (st.prefix >> 17) & 63;
+                const auto type = (st.prefix >> 17) & 63;
                 if (((st.prefix >> 24) & 0xffffff) != 1 || (st.prefix & 0x81f800) || !(st.prefix & 0x700) ||
                     (type > 9 && (type < 16 || type > 21)))
                     continue;

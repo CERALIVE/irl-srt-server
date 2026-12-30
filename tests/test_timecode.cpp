@@ -322,6 +322,94 @@ std::string formatted(const ts_timecode_state &st)
 
 } // namespace
 
+TEST_CASE("picture starts span packets and ignore repeated packets, headers and extra slices")
+{
+    ts_picture_state state{};
+    std::vector<uint8_t> ts;
+    push_packet(ts, pat_packet());
+    push_packet(ts, pmt_packet(0x1B));
+    uint8_t cc = 0;
+    push_video_au(ts, {0, 0, 1, 0x67, 0xff}, 0, cc);
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 0);
+    ts.clear();
+    std::vector<uint8_t> au(168, 0xff); // first two start-code bytes end the first packet
+    au.insert(au.end(), {0, 0, 1, 0x65, 0x88, 0, 0, 1, 0x65, 0x40, 0, 0, 1, 0x41, 0x80});
+    push_video_au(ts, au, 3000, cc);
+    REQUIRE(ts.size() == 2 * TS_PACK_LEN);
+    CHECK(sls_ts_scan_pictures(ts.data(), TS_PACK_LEN, state) == 0);
+    for (int i = 0; i < 2; ++i)
+        CHECK(sls_ts_scan_pictures(ts.data() + TS_PACK_LEN, TS_PACK_LEN, state) == 2);
+
+    ts.clear();
+    push_packet(ts, pmt_packet(0x0f));
+    push_video_au(ts, au, 6000, cc);
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 0);
+    ts.clear();
+    push_packet(ts, pmt_packet(0x24));
+    push_video_au(ts, {0, 0, 1, 0x26, 1, 0x80, 0, 0, 1, 0x26, 1, 0x40}, 9000, cc);
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 3);
+    ts_picture_state replacement{};
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), replacement) == 0);
+}
+
+TEST_CASE("video discontinuities discard split slices and allow the same continuity counter to restart")
+{
+    std::vector<uint8_t> ts;
+    push_packet(ts, pat_packet());
+    push_packet(ts, pmt_packet(0x1b));
+    uint8_t cc = 0;
+    std::vector<uint8_t> au = {0, 0, 1, 0x65, 0x88};
+    au.resize(170, 0); // trailing zeros could join a start code in the next packet
+    push_video_au(ts, au, 0, cc);
+    ts_picture_state initial{};
+    REQUIRE(sls_ts_scan_pictures(ts.data(), (int)ts.size(), initial) == 1);
+
+    for (bool adaptation_only : {false, true})
+    {
+        auto state = initial;
+        ts.clear();
+        if (adaptation_only)
+        {
+            push_packet(ts, {0x47, 1, 0, 0x20, 183, 0x80});
+            push_packet(ts, {0x47, 1, 0, 0x11, 1, 0x41, 0x80});
+        }
+        else
+            push_packet(ts, {0x47, 1, 0, 0x31, 1, 0x80, 1, 0x41, 0x80});
+        CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 1);
+    }
+
+    ts.clear();
+    push_packet(ts, {0x47, 1, 0, 0x20, 183, 0x80});
+    cc = 0;
+    push_video_au(ts, {0, 0, 1, 0x41, 0x80}, 3000, cc);
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), initial) == 2);
+}
+
+TEST_CASE("a programless PAT makes pictures unknown until the program is announced again")
+{
+    ts_picture_state state{};
+    uint8_t cc = 0;
+    std::vector<uint8_t> ts;
+    push_packet(ts, pat_packet());
+    push_packet(ts, pmt_packet(0x1b));
+    push_video_au(ts, {0, 0, 1, 0x65, 0x88}, 0, cc);
+    REQUIRE(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 1);
+    ts.clear();
+    std::vector<uint8_t> empty = {0, 0, 0, 0, 1, 0xc3, 0, 0};
+    finish_section(empty);
+    push_packet(ts, psi_packet(PAT_PID, empty));
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 0);
+    ts.clear();
+    push_packet(ts, pmt_packet(0x1b));
+    push_video_au(ts, {0, 0, 1, 0x41, 0x80}, 3000, cc);
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 0);
+    ts.clear();
+    push_packet(ts, pat_packet());
+    push_packet(ts, pmt_packet(0x1b));
+    push_video_au(ts, {0, 0, 1, 0x41, 0x80}, 6000, cc);
+    CHECK(sls_ts_scan_pictures(ts.data(), (int)ts.size(), state) == 2);
+}
+
 TEST_CASE("timecode: h.264 pic_timing SEI is decoded once SPS/VUI is seen")
 {
     ts_timecode_state st;

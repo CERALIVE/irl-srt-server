@@ -64,13 +64,28 @@ enum sls_tc_codec
     SLS_TC_CODEC_HEVC,
 };
 
-struct ts_timecode_state
+struct ts_video_program
 {
-    // --- program structure, learned from PAT/PMT ---
-    int pmt_pid;
-    int video_pid;
-    int codec; // sls_tc_codec
+    int pmt_pid = -1;
+    int video_pid = -1;
+    int codec = SLS_TC_CODEC_NONE;
+};
 
+// Worker-owned, independent of optional timecode extraction.
+struct ts_picture_state : ts_video_program
+{
+    uint64_t total = 0;
+    uint64_t prefix = UINT64_MAX;
+    int continuity = -1;
+    bool in_pes = false;
+    bool observed = false;
+};
+
+// Returns zero (unknown) until a picture is observed on the selected video track.
+uint64_t sls_ts_scan_pictures(const uint8_t *data, int len, ts_picture_state &state);
+
+struct ts_timecode_state : ts_video_program
+{
     // --- H.264 pic_timing context, learned from the SPS VUI ---
     bool sps_valid;
     bool cpb_dpb_delays_present;  // CpbDpbDelaysPresentFlag (nal_hrd || vcl_hrd)

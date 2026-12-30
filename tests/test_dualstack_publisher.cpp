@@ -156,6 +156,7 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     CSLSManager manager;
     const auto stats = [&](int clear) { return manager.create_json_stats_for_publisher(publisher.get(), clear); };
     CHECK(stats(0).value("mediaBytesReceived", -1) == 0);
+    CHECK_FALSE(stats(0).contains("videoPicturesReceived"));
 
     const int events = SRT_EPOLL_IN | SRT_EPOLL_ERR;
     REQUIRE(srt_epoll_add_usock(path.poll, publisher->get_fd(), &events) == 0);
@@ -210,6 +211,14 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     const auto resumed = stats(0);
     CHECK(resumed.at("bitrate") > 0);
     CHECK(resumed.value("mediaBytesReceived", 0) == TS_UDP_LEN + sizeof(payload));
+    const unsigned char video[3][TS_PACK_LEN] = {
+        {0x47, 0x40, 0, 0x10, 0, 0, 0xb0, 13, 0, 1, 0xc1, 0, 0, 0, 1, 0xf0, 0},
+        {0x47, 0x50, 0, 0x10, 0, 2, 0xb0, 18, 0, 1, 0xc1, 0, 0, 0xe1, 0, 0xf0, 0, 0x1b, 0xe1, 0, 0xf0, 0},
+        {0x47, 0x41, 0, 0x10, 0, 0, 1, 0xe0, 0, 0, 0x80, 0, 0, 0, 0, 1, 0x65, 0x88}};
+    REQUIRE(srt_sendmsg(path.client, reinterpret_cast<const char *>(video), sizeof(video), -1, 1) == sizeof(video));
+    receive(sizeof(video));
+    CHECK(stats(1).at("videoPicturesReceived") == 1);
+    CHECK(stats(0).at("videoPicturesReceived") == 1);
     posted.clear();
     worker.get_stat_info(posted);
     REQUIRE(posted.size() == 1);
@@ -241,6 +250,7 @@ TEST_CASE("same-key publisher reconnect changes connectionId even before either 
     const auto fresh = manager.create_json_stats_for_publisher(second.get(), 0);
     CHECK(fresh.at("connectionId") != id);
     CHECK(fresh.at("mediaBytesReceived") == 0);
+    CHECK_FALSE(fresh.contains("videoPicturesReceived"));
 }
 
 TEST_CASE("stats POST lists only the replacement publisher after a reconnect within one refresh interval")

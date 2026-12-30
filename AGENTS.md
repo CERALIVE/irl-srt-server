@@ -58,6 +58,7 @@ ctest --test-dir build --output-on-failure
 | DOCS DISCIPLINE | [docs-discipline.md](docs/agents/docs-discipline.md) |
 | Relay pusher connection readiness and regression | [Local fix ledger](docs/notes/upstream-hardfork-sls-ledger.md#section-d--relay-pusher-connection-fix); `tests/test_pusher_connect.cpp` |
 | Publisher identity, media progress and rate expiry (HTTP and POST) | `CONFIGURATION.md` (HTTP stats), ledger C7, `tests/test_dualstack_publisher.cpp`, `tests/test_thread_races.cpp` |
+| Publisher picture starts (HTTP only) | `CONFIGURATION.md`, ledger C7, `tests/test_timecode.cpp` |
 | End of a publisher's stream, and its replacement | `CONFIGURATION.md` (when a publisher disconnects), ledger C8, `tests/test_publisher_goodbye.cpp` |
 | SRT calls on a worker thread (accept, read, write): none may block | Ledger C9, `tests/test_worker_never_waits.cpp` |
 | Initial accept logs, queued roles at shutdown and pending viewer keys on reload | Ledger C11, `tests/test_worker_never_waits.cpp`, `tests/test_log_pipeline.cpp` |

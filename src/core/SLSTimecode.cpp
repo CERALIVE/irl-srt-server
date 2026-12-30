@@ -636,7 +636,7 @@ bool psi_section(const uint8_t *payload, int len, uint8_t table_id, const uint8_
     return true;
 }
 
-void parse_pat(const uint8_t *payload, int len, ts_timecode_state *st)
+void parse_pat(const uint8_t *payload, int len, ts_video_program *st)
 {
     const uint8_t *s = nullptr;
     int n = 0;
@@ -656,15 +656,15 @@ void parse_pat(const uint8_t *payload, int len, ts_timecode_state *st)
             st->pmt_pid = pmt_pid;
             st->video_pid = INVALID_PID;
             st->codec = SLS_TC_CODEC_NONE;
-            st->sps_valid = false;
-            st->au_open = false;
-            st->au_len = 0;
         }
         return; // first program wins
     }
+    // Only a complete, current PAT can withdraw the selected program.
+    if ((s[5] & 1) && s[6] == 0 && s[7] == 0 && (n - 8) % 4 == 0)
+        *st = ts_video_program{};
 }
 
-void parse_pmt(const uint8_t *payload, int len, ts_timecode_state *st)
+void parse_pmt(const uint8_t *payload, int len, ts_video_program *st)
 {
     const uint8_t *s = nullptr;
     int n = 0;
@@ -689,18 +689,14 @@ void parse_pmt(const uint8_t *payload, int len, ts_timecode_state *st)
 
         if (codec != SLS_TC_CODEC_NONE)
         {
-            if (elementary_pid != st->video_pid || codec != st->codec)
-            {
-                st->video_pid = elementary_pid;
-                st->codec = codec;
-                st->sps_valid = false;
-                st->au_open = false;
-                st->au_len = 0;
-            }
+            st->video_pid = elementary_pid;
+            st->codec = codec;
             return; // first video ES wins
         }
         q += 5 + es_info_length;
     }
+    st->video_pid = INVALID_PID;
+    st->codec = SLS_TC_CODEC_NONE;
 }
 
 void au_append(ts_timecode_state *st, const uint8_t *data, int len)
@@ -812,12 +808,38 @@ void sls_init_ts_timecode_state(ts_timecode_state *st)
     st->updates = 0;
 }
 
-int sls_ts_scan_timecode(const uint8_t *data, int len, ts_timecode_state *st)
+namespace
+{
+void reset_partial(ts_timecode_state &st)
+{
+    st.au_open = false;
+    st.au_len = 0;
+}
+
+void reset_partial(ts_picture_state &st)
+{
+    st.prefix = UINT64_MAX;
+    st.continuity = -1;
+    st.in_pes = false;
+}
+
+void reset_track(ts_timecode_state &st)
+{
+    reset_partial(st);
+    st.sps_valid = false;
+}
+
+void reset_track(ts_picture_state &st)
+{
+    reset_partial(st);
+    st.observed = false;
+}
+
+template <typename State, typename Feed> void scan_video(const uint8_t *data, int len, State *st, Feed feed)
 {
     if (data == nullptr || st == nullptr)
-        return 0;
+        return;
 
-    int decoded = 0;
     for (int i = 0; i + TS_PACK_LEN <= len; i += TS_PACK_LEN)
     {
         const uint8_t *p = data + i;
@@ -831,35 +853,105 @@ int sls_ts_scan_timecode(const uint8_t *data, int len, ts_timecode_state *st)
             continue;
 
         int afc = (p[3] >> 4) & 0x3;
-        if ((afc & 0x1) == 0) // no payload
-            continue;
         int pos = 4;
         if (afc & 0x2)
         {
             pos += 1 + p[4]; // adaptation_field_length
-            if (pos >= TS_PACK_LEN)
-                continue;
+            // An adaptation-only packet can break a slice and restart the counter.
+            if (pid == st->video_pid && pos <= TS_PACK_LEN && p[4] > 0 && (p[5] & 0x80))
+                reset_partial(*st);
         }
+        if ((afc & 0x1) == 0 || pos >= TS_PACK_LEN)
+            continue;
         const uint8_t *payload = p + pos;
         int payload_len = TS_PACK_LEN - pos;
         bool pusi = (p[1] & 0x40) != 0;
 
-        if (pid == PAT_PID)
+        if (pid == PAT_PID || pid == st->pmt_pid)
         {
-            if (pusi)
+            if (!pusi)
+                continue;
+            const ts_video_program prior = *st;
+            if (pid == PAT_PID)
                 parse_pat(payload, payload_len, st);
-        }
-        else if (pid == st->pmt_pid)
-        {
-            if (pusi)
+            else
                 parse_pmt(payload, payload_len, st);
+            if (prior.video_pid != st->video_pid || prior.codec != st->codec)
+                reset_track(*st);
         }
         else if (pid == st->video_pid && st->codec != SLS_TC_CODEC_NONE)
         {
-            decoded += feed_video_packet(payload, payload_len, pusi, st);
+            feed(payload, payload_len, pusi, p[3]);
         }
     }
+}
+} // namespace
+
+int sls_ts_scan_timecode(const uint8_t *data, int len, ts_timecode_state *st)
+{
+    int decoded = 0;
+    scan_video(data, len, st,
+               [&](const uint8_t *p, int size, bool start, uint8_t)
+               { decoded += feed_video_packet(p, size, start, st); });
     return decoded;
+}
+
+uint64_t sls_ts_scan_pictures(const uint8_t *data, int len, ts_picture_state &st)
+{
+    const auto feed = [&](const uint8_t *p, int size, bool start, uint8_t flags)
+    {
+        const int cc = flags & 15;
+        if (cc == st.continuity)
+            return;
+        if ((flags & 0xc0) || cc != ((st.continuity + 1) & 15))
+        {
+            st.prefix = UINT64_MAX;
+            st.in_pes = false;
+        }
+        st.continuity = cc;
+        if (flags & 0xc0)
+            return;
+        if (start)
+        {
+            if (size < 9 || p[0] || p[1] || p[2] != 1 || (p[3] & 0xf0) != 0xe0 || 9 + p[8] > size)
+            {
+                st.in_pes = false;
+                st.prefix = UINT64_MAX;
+                return;
+            }
+            const int skip = 9 + p[8];
+            p += skip;
+            size -= skip;
+            st.in_pes = true;
+        }
+        if (!st.in_pes)
+            return;
+        // Annex B start code, NAL header, then first_mb_in_slice ue(0)
+        // or HEVC first_slice_segment_in_pic_flag. Carry across packet boundaries.
+        for (int i = 0; i < size; ++i)
+        {
+            st.prefix = (st.prefix << 8) | p[i];
+            if (!(p[i] & 0x80))
+                continue;
+            if (st.codec == SLS_TC_CODEC_H264)
+            {
+                const auto type = (st.prefix >> 8) & 31;
+                if (((st.prefix >> 16) & 0xffffff) != 1 || (st.prefix & 0x8000) || (type != 1 && type != 5))
+                    continue;
+            }
+            else
+            {
+                const auto type = (st.prefix >> 17) & 63;
+                if (((st.prefix >> 24) & 0xffffff) != 1 || (st.prefix & 0x81f800) || !(st.prefix & 0x700) ||
+                    (type > 9 && (type < 16 || type > 21)))
+                    continue;
+            }
+            st.observed = true;
+            ++st.total;
+        }
+    };
+    scan_video(data, len, &st, feed);
+    return st.observed ? st.total : 0;
 }
 
 void sls_format_timecode(const ts_timecode_state *st, char *buf, int buf_len)

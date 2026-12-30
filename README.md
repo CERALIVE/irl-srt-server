@@ -22,6 +22,11 @@ messages above 1452 bytes before the server reads them. The server then closes
 the connection as silent, by default after the latency plus 3 seconds, and
 cannot log the size.
 
+**PID file and exit status.** The server exits with status 1 when it cannot
+start, or when a reload cannot move the PID file or start the new configuration.
+A normal stop exits with 0. An existing PID file is never deleted at startup, so
+remove it after a crash. See [PID file and exit status](CONFIGURATION.md#pid-file-and-exit-status).
+
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
 The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect
 reconnects. After 1,000 ms without media, both `bitrate` and the posted

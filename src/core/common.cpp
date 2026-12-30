@@ -45,6 +45,7 @@
 #include "spdlog/spdlog.h"
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -297,97 +298,51 @@ int sls_read_pid()
         spdlog::error("open file='{0}' failed.", pid_file_name);
         return 0;
     }
-    char pid[128] = {0};
-    if (read(fd, pid, sizeof(pid)) < 0)
+    char pid[128];
+    size_t used = 0;
+    while (used < sizeof(pid))
     {
-        spdlog::error("Invalid PID file content");
-        ret = -1;
-    }
-    else
-    {
-        ret = atoi(pid);
+        ssize_t n = read(fd, pid + used, sizeof(pid) - used);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+        {
+            spdlog::error("read file='{0}' failed, '{1}'.", pid_file_name, strerror(errno));
+            close(fd);
+            return -1;
+        }
+        if (n == 0)
+            break;
+        used += n;
     }
     close(fd);
+    auto parsed = std::from_chars(pid, pid + used, ret);
+    if (used == sizeof(pid) || parsed.ec != std::errc{} || parsed.ptr != pid + used || ret <= 0)
+    {
+        spdlog::error("Invalid PID file content");
+        return -1;
+    }
     return ret;
 }
 
-bool sls_is_pid_location_changed()
+static const char *configured_pid_path()
 {
     sls_conf_srt_t *conf_srt = (sls_conf_srt_t *)sls_conf_get_root_conf();
-    if (strcmp(conf_srt->pidfile, pid_file_name) == 0)
-    {
-        return false;
-    }
-    else
-    {
-        return true;
-    }
-}
-
-int sls_reload_pid()
-{
-    if (sls_is_pid_location_changed())
-    {
-        spdlog::debug("Reloading PID file location");
-        if (sls_remove_pid() != SLS_OK)
-        {
-            spdlog::error("Could not remove PID file");
-            return SLS_ERROR;
-        }
-        if (sls_write_pid(getpid()) != SLS_OK)
-        {
-            spdlog::error("Could not write new PID file");
-            return SLS_ERROR;
-        }
-    }
-    return SLS_OK;
+    return conf_srt->pidfile[0] ? conf_srt->pidfile : DEFAULT_PIDFILE;
 }
 
 int sls_load_pid_filename()
 {
-    // Load configuration from SLSManager
-    sls_conf_srt_t *conf_srt = (sls_conf_srt_t *)sls_conf_get_root_conf();
-    if (!sls_is_pid_location_changed())
-    {
-        spdlog::debug("PID file not changed, using default value [{}]", pid_file_name);
-        return SLS_ERROR;
-    }
-    else if (strlen(conf_srt->pidfile) > 0)
-    {
-        spdlog::debug("PID file specified in configuration [{}]", conf_srt->pidfile);
-        strlcpy(pid_file_name, conf_srt->pidfile, sizeof(pid_file_name));
-        return SLS_OK;
-    }
-    else
-    {
-        spdlog::debug("PID file not specified, using default [{}]", pid_file_name);
-        return SLS_ERROR;
-    }
+    strlcpy(pid_file_name, configured_pid_path(), sizeof(pid_file_name));
+    return SLS_OK;
 }
 
-int sls_write_pid(int pid)
+static int write_pid_at(const char *path, int pid)
 {
-    if (std::filesystem::is_regular_file(pid_file_name))
-    {
-        spdlog::error("PID file already exists.");
-        spdlog::error("If no copy of SRT Live Server is running, delete it and try again.");
-        spdlog::error("If you are trying to run multiple instances of SRT Live Server,");
-        spdlog::error("use a separate configuration file specifying a different PID file.");
-        return SLS_ERROR;
-    }
-
-    string pidfile_dir_string = std::filesystem::path(pid_file_name).parent_path().u8string();
-    char pidfile_dir[pidfile_dir_string.length() + 1];
-    strlcpy(pidfile_dir, pidfile_dir_string.c_str(), sizeof(pidfile_dir));
-
-    if (strcmp(pidfile_dir, pid_file_name) == 0)
-    {
-        spdlog::error("Could not write PID file: directory provided, expected file");
-        return SLS_ERROR;
-    }
-
+    auto parent = std::filesystem::path(path).parent_path();
     std::error_code ec;
-    std::filesystem::create_directories(pidfile_dir_string, ec);
+    if (!parent.empty())
+        std::filesystem::create_directories(parent, ec);
 
     if (ec.value() != 0)
     {
@@ -395,22 +350,82 @@ int sls_write_pid(int pid)
         return SLS_ERROR;
     }
 
-    // O_EXCL closes the check-then-open race against the is_regular_file probe
-    // above and refuses to follow a symlink pre-planted at this path (the PID
-    // dir lives in shared /tmp). Mode 0644 drops the group-write bit so a peer
-    // process cannot rewrite our PID. fd 0 is a valid descriptor, so test fd<0.
-    int fd = open(pid_file_name, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    // O_EXCL refuses an existing file, or a symlink pre-planted at this path
+    // (the PID dir lives in shared /tmp). Mode 0644 drops the group-write bit so
+    // a peer process cannot rewrite our PID. fd 0 is a valid descriptor, so test
+    // fd<0.
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
     if (fd < 0)
     {
-        spdlog::error("open file='{0}' failed, '{1}'.", pid_file_name, strerror(errno));
+        const int open_error = errno;
+        spdlog::error("open file='{0}' failed, '{1}'.", path, strerror(open_error));
+        if (open_error == EEXIST)
+        {
+            spdlog::error("PID file already exists.");
+            spdlog::error("If no copy of SRT Live Server is running, delete it and try again.");
+            spdlog::error("If you are trying to run multiple instances of SRT Live Server,");
+            spdlog::error("use a separate configuration file specifying a different PID file.");
+        }
         return SLS_ERROR;
     }
     char buf[128] = {0};
     snprintf(buf, sizeof(buf), "%d", pid);
-    write(fd, buf, strlen(buf));
-    close(fd);
-    spdlog::info("write pid ok, file='{0}', pid={1}.", pid_file_name, buf);
-    return 0;
+    size_t length = strlen(buf);
+    int error = 0;
+    for (size_t done = 0; done < length;)
+    {
+        ssize_t n = write(fd, buf + done, length - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+        {
+            error = n < 0 ? errno : EIO;
+            break;
+        }
+        done += n;
+    }
+    if (close(fd) < 0 && !error)
+        error = errno;
+    if (error)
+    {
+        spdlog::error("Could not write PID file '{}': {}", path, strerror(error));
+        if (unlink(path) != 0)
+            spdlog::error("Could not remove incomplete PID file '{}': {}", path, strerror(errno));
+        return SLS_ERROR;
+    }
+    spdlog::info("write pid ok, file='{0}', pid={1}.", path, buf);
+    return SLS_OK;
+}
+
+int sls_write_pid(int pid)
+{
+    return write_pid_at(pid_file_name, pid);
+}
+
+// Two paths to one directory entry, such as /var/run/sls.pid and /run/sls.pid.
+// The names must match too: a symlink to our file at the new path is refused.
+static bool same_pid_file(const std::filesystem::path &a, const std::filesystem::path &b)
+{
+    std::error_code ec;
+    return a == b ||
+           (a.filename() == b.filename() && std::filesystem::equivalent(a.parent_path(), b.parent_path(), ec));
+}
+
+int sls_reload_pid()
+{
+    const char *next = configured_pid_path();
+    if (same_pid_file(next, pid_file_name))
+        return sls_load_pid_filename();
+    // Keep the current file and cleanup path until the replacement is complete.
+    if (write_pid_at(next, getpid()) != SLS_OK)
+        return SLS_ERROR;
+    if (sls_remove_pid() != SLS_OK)
+    {
+        if (unlink(next) != 0)
+            spdlog::error("Could not roll back PID file '{}': {}", next, strerror(errno));
+        return SLS_ERROR;
+    }
+    return sls_load_pid_filename();
 }
 
 int sls_remove_pid()

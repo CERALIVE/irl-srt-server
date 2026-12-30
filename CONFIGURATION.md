@@ -20,9 +20,17 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 | `worker_threads` | int | `1` | Worker threads handling SRT connections. Bump for many concurrent streams (more than 5). |
 | `worker_connections` | int | `300` | Max concurrent SRT connections per worker. |
 | `worker_reserved_connections` | int | `0` (none) | Worker slots held back from unreserved players. A player is reserved when its `on_event_url` authorization answers 200 with `{"reserved": true}`; publishers and listeners may always use the reserved slots. Unreserved players are dispatched only while a worker has more than this many free slots, so ordinary readers cannot fill the capacity hosted or internal readers need. Must be below `worker_connections` (otherwise ignored with a warning). Only meaningful with `on_event_url`: without it no player is reserved. |
-| `pidfile` | path | `/tmp/sls/sls_server.pid` | PID file path; created on start, removed on stop. |
+| `pidfile` | path | `/tmp/sls/sls_server.pid` | PID file path; created on start, moved on reload, removed on stop. See [PID file and exit status](#pid-file-and-exit-status). |
 | `user` | string | (unset) | Drop privileges to this user after binding. Only applies when started as root, otherwise ignored with a warning. |
 | `group` | string | user's primary group | Drop privileges to this group. Pairs with `user`. |
+
+#### PID file and exit status
+
+The server exits with status 0 after a normal stop and 1 after a failed start or reload. An invalid command line and the `-s` commands still exit with 0, even when they fail.
+
+- **Start:** if the PID file already exists, the server refuses to start and leaves the file alone. A crash leaves the file behind, so delete it once you know the old process is gone.
+- **Reload:** if `pidfile` changed, the server creates the new file and then removes the old one. If the new file already exists or cannot be written, the server stops with status 1. This disconnects everyone, so check the new path first.
+- **Containers:** a restarted container keeps its files, so after a crash every restart is refused until the PID file is deleted. Mount a `tmpfs` on the PID file's directory to start each run without it.
 
 ### HTTP stats and control API
 

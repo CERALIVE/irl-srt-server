@@ -23,9 +23,10 @@ the connection as silent, by default after the latency plus 3 seconds, and
 cannot log the size.
 
 **PID file and exit status.** The server exits with status 1 when it cannot
-start, or when a reload cannot move the PID file or start the new configuration.
-A normal stop exits with 0. An existing PID file is never deleted at startup, so
-remove it after a crash. See [PID file and exit status](CONFIGURATION.md#pid-file-and-exit-status).
+start, or when a reload cannot start the new listeners. A normal stop exits with
+0. If a reload cannot create the PID file at its new path, the server keeps
+running with the old one and logs an error. An existing PID file is never
+deleted at startup, so remove it after a crash. See [PID file and exit status](CONFIGURATION.md#pid-file-and-exit-status).
 
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
 The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect

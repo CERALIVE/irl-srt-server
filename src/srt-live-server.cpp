@@ -738,13 +738,9 @@ int main(int argc, char *argv[])
             sls_conf_publish(std::move(candidate));
             conf_srt = (sls_conf_srt_t *)sls_conf_get_root_conf();
 
+            // A PID file that cannot move stays where it is; the server keeps running.
             spdlog::info("Reloading PID file location (if needed)");
-            if (sls_reload_pid() != SLS_OK)
-            {
-                spdlog::critical("Reload recreate PID file");
-                exit_status = EXIT_FAILURE;
-                break;
-            }
+            sls_reload_pid();
 
             sls_manager = std::make_shared<CSLSManager>();
             if (SLS_OK != sls_manager->start())

@@ -26,10 +26,11 @@ For directives inherited unchanged from upstream SLS see the upstream wiki at `h
 
 #### PID file and exit status
 
-The server exits with status 0 after a normal stop and 1 after a failed start or reload. An invalid command line and the `-s` commands still exit with 0, even when they fail.
+The server exits with status 0 after a normal stop and 1 after a failed start. It also exits with 1 when a reload has closed the old listeners but cannot start the new ones. An invalid command line and the `-s` commands still exit with 0, even when they fail.
 
 - **Start:** if the PID file already exists, the server refuses to start and leaves the file alone. A crash leaves the file behind, so delete it once you know the old process is gone.
-- **Reload:** if `pidfile` changed, the server creates the new file and then removes the old one. If the new file already exists or cannot be written, the server stops with status 1. This disconnects everyone, so check the new path first.
+- **Reload:** if `pidfile` changed, the server creates the new file and then removes the old one. If the new file already exists or cannot be written, the server keeps running with the old file and logs one error with the path and the reason. The other new settings still apply. Keep using the old path until you fix the problem and reload again.
+- **Old file after a reload:** if the old file cannot be removed, or no longer holds this server's process number, the server uses the new file, leaves the old one in place and logs its path.
 - **Containers:** a restarted container keeps its files, so after a crash every restart is refused until the PID file is deleted. Mount a `tmpfs` on the PID file's directory to start each run without it.
 
 ### HTTP stats and control API

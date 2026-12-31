@@ -221,14 +221,19 @@ because none of them corresponds to a single legacy commit.
 
 Row count: 15.
 
-- **C15 (owner approval, 2026-12-27 and 2026-12-28).** The PID writer ignored
-  short, interrupted and failed writes, and a reload kept writing the old
-  path. A failed start or reload exited with status 0. A refused start deleted
-  the existing file if it held the same number as its own process. Writes are
-  now completed or cleaned up. A reload creates the new file before it removes
-  the old one. Failures exit with status 1, and only a file this process
-  created is removed. An existing file at the new path now stops the server
-  on reload. Two paths to one directory entry count as the same file.
+- **C15 (owner approval, 2026-12-27 and 2026-12-28; reload rule, 2026-12-31).**
+  The PID writer ignored short, interrupted and failed writes, and a reload kept
+  writing the old path. A failed start or reload exited with status 0. A refused
+  start deleted the existing file if it held the same number as its own process.
+  Writes are now completed or cleaned up. A failed start, or a reload that
+  cannot start the new listeners, exits with status 1. Only a file this process
+  created is removed.
+  A reload never stops the server over its PID file (owner decision). It creates
+  the new file before it removes the old one. If it cannot create the new file,
+  it logs one error with the path and the reason, applies the other new settings,
+  keeps the old file and tries again on the next reload. If the old file is gone
+  or cannot be removed, it uses the new one. Two paths to one directory entry
+  count as the same file.
   `tests/test_pid_file_io.cpp` checks the file helpers with injected write and
   close errors. It also runs the server's entry point through startup, SIGHUP
   and SIGINT with scripted manager starts, without opening a listener.

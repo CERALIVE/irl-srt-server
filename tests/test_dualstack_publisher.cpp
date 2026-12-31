@@ -172,6 +172,7 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     std::this_thread::sleep_for(std::chrono::milliseconds(1050));
     receive(TS_UDP_LEN);
     const auto live = stats(1);
+    REQUIRE(live.at("pktRecvTotal") == 1);
     REQUIRE(live.at("bitrate") > 0);
     CHECK(live.at("mbpsRecvRate") > 0);
     CHECK(live.value("mediaBytesReceived", 0) == TS_UDP_LEN);
@@ -201,6 +202,7 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     REQUIRE(posted.size() == 1);
     CHECK(posted.front().kbitrate == 0);
     const auto silent = stats(0);
+    CHECK(silent.at("pktRecvTotal") == 1);
     CHECK(silent.at("mbpsRecvRate") == 0);
     CHECK(silent.at("bitrate") == 0);
     CHECK(silent.value("mediaBytesReceived", 0) == TS_UDP_LEN);
@@ -209,6 +211,7 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     REQUIRE(srt_sendmsg(path.client, payload, sizeof(payload), -1, 1) == sizeof(payload));
     receive(sizeof(payload));
     const auto resumed = stats(0);
+    CHECK(resumed.at("pktRecvTotal") == 2);
     CHECK(resumed.at("bitrate") > 0);
     CHECK(resumed.value("mediaBytesReceived", 0) == TS_UDP_LEN + sizeof(payload));
     const unsigned char video[3][TS_PACK_LEN] = {
@@ -219,6 +222,7 @@ TEST_CASE("bonded publisher stats distinguish connected silence from media progr
     receive(sizeof(video));
     CHECK(stats(1).at("videoPicturesReceived") == 1);
     CHECK(stats(0).at("videoPicturesReceived") == 1);
+    CHECK(stats(0).at("pktRecvTotal") == 3);
     posted.clear();
     worker.get_stat_info(posted);
     REQUIRE(posted.size() == 1);

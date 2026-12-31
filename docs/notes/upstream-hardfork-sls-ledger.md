@@ -299,6 +299,8 @@ Row count: 14.
   posted rates, backlog duration and concurrent reads.
   The publisher also reports cumulative first-slice observations in HTTP stats.
   `tests/test_timecode.cpp` covers picture detection without timecode SEI.
+  HTTP stats include the incoming packet total from the same successful SRT
+  reading. The publisher loopback test checks that the total survives a reset.
 - **C8 (owner request, 2026-12-26).** A goodbye closed the publisher at once and
   threw away what SRT held for the latency window. The publisher now drains:
   its worker tick reads each held packet when it is due, for at most the

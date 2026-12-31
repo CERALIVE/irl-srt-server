@@ -481,8 +481,9 @@ json CSLSManager::create_json_players(int server_index, CSLSRole *publisher)
 json CSLSManager::create_json_stats_for_publisher(CSLSRole *role, int clear)
 {
     json ret = json::object();
-    SRT_TRACEBSTATS stats = {0};
-    role->get_statistics(&stats, clear);
+    SRT_TRACEBSTATS stats{};
+    if (role->get_statistics(&stats, clear) == SLS_OK)
+        ret["pktRecvTotal"] = stats.pktRecvTotal;
     // Interval
     ret["pktRcvLoss"] = stats.pktRcvLoss;
     ret["pktRcvDrop"] = stats.pktRcvDrop;

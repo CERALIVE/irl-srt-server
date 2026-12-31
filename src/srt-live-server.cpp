@@ -252,6 +252,8 @@ int main(int argc, char *argv[])
     int64_t last_stat_post_time = 0;
 
     int ret = SLS_OK;
+    int exit_status = EXIT_FAILURE;
+    bool pid_created = false;
     int httpPort = 8181;
     std::string httpBindAddr = "::"; // all interfaces by default (historical behavior)
     char cors_header[URL_MAX_LEN] = "*";
@@ -376,10 +378,9 @@ int main(int argc, char *argv[])
         spdlog::critical("Could not write PID file, exiting.");
         goto EXIT_PROC;
     }
+    pid_created = true;
 
     // sls manager
-    spdlog::info("SRT Live Server is running...");
-
     sls_manager = std::make_shared<CSLSManager>();
     if (SLS_OK != sls_manager->start())
     {
@@ -642,6 +643,8 @@ int main(int argc, char *argv[])
         spdlog::error("HTTP control plane could not bind {}:{}; continuing without it.", httpBindAddr, httpPort);
     }
 
+    spdlog::info("SRT Live Server is running...");
+    exit_status = EXIT_SUCCESS;
     while (!b_exit)
     {
         const int64_t cur_tm_ms = sls_steady_ms();
@@ -735,17 +738,15 @@ int main(int argc, char *argv[])
             sls_conf_publish(std::move(candidate));
             conf_srt = (sls_conf_srt_t *)sls_conf_get_root_conf();
 
+            // A PID file that cannot move stays where it is; the server keeps running.
             spdlog::info("Reloading PID file location (if needed)");
-            if (sls_reload_pid() != SLS_OK)
-            {
-                spdlog::critical("Reload recreate PID file");
-                break;
-            }
+            sls_reload_pid();
 
             sls_manager = std::make_shared<CSLSManager>();
             if (SLS_OK != sls_manager->start())
             {
                 spdlog::critical("Reload failed [sls_manager->start]");
+                exit_status = EXIT_FAILURE;
                 break;
             }
             g_managers.publish(sls_manager);
@@ -798,8 +799,11 @@ EXIT_PROC:
     spdlog::info("Closing configuration file");
     sls_conf_close();
 
-    spdlog::info("Removing PID file");
-    sls_remove_pid();
+    if (pid_created)
+    {
+        spdlog::info("Removing PID file");
+        sls_remove_pid();
+    }
 
     spdlog::info("Execution finished, goodbye.");
 
@@ -807,7 +811,7 @@ EXIT_PROC:
     // sink blocked (a stdout nobody reads) that join would never return, so the
     // drain has a deadline, and past it the process exits without joining.
     if (!sls_log_drain_for_exit())
-        std::_Exit(0);
+        std::_Exit(exit_status);
 
-    return 0;
+    return exit_status;
 }

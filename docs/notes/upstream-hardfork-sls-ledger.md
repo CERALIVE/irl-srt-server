@@ -198,7 +198,7 @@ five Section-A ports (`b294de0`, `80f5ff4`, `fcf0df4`, `6fb21f7`, `7bfdbe8`).
 Four are `port(sls):` follow-ups that restore a CERALIVE-`master` detail the
 first port dropped, or answer a clang-tidy/clang-analyzer finding the port
 brought into the diff gate's scope; two are whitespace-only `style(core):`
-commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. C10 adds reader byte totals. C11 handles callers queued before registration. None of them has a legacy row
+commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. C10 adds reader byte totals. C11 handles callers queued before registration. C15 covers PID files and exit status. None of them has a legacy row
 because none of them corresponds to a single legacy commit.
 
 | # | `main` SHA | Subject | Files | Category | Disposition |
@@ -217,9 +217,26 @@ because none of them corresponds to a single legacy commit.
 | C12 | pending | `fix(core): install stream ID checks before listening` | `src/core/CMakeLists.txt`, `src/core/SLSListenerCore.cpp`, `src/core/SLSListenerConfig.cpp`, `src/core/SLSListenerHandler.cpp`, `src/core/SLSListener.hpp`, `src/core/SLSLog.cpp`, `src/core/SLSLog.hpp`, `src/core/SLSManager.cpp`, `src/core/SLSManager.hpp`, `src/core/SLSRole.cpp`, `src/core/SLSRole.hpp`, `src/core/auth_reject_cache.cpp` (deleted), `src/core/auth_reject_cache.hpp` (deleted), `src/core/sls_sid.cpp`, `src/core/sls_sid.hpp`, `src/sls.conf` | fix(core) | fork-only |
 | C13 | pending | `fix(core): refuse publisher messages the server would cut` | `src/core/SLSRole.cpp`, `src/core/SLSLogRateLimiter.cpp`, `src/core/SLSLogRateLimiter.hpp` | fix(core) | fork-only |
 | C14 | pending | `fix(client): record exactly the bytes received` | `src/core/SLSClient.cpp` | fix(client) | fork-only |
+| C15 | pending | `fix(core): write complete PID files and report failed starts and reloads` | `src/core/common.cpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
 
-Row count: 14.
+Row count: 15.
 
+- **C15 (owner approval, 2026-12-27 and 2026-12-28; reload rule, 2026-12-31).**
+  The PID writer ignored short, interrupted and failed writes, and a reload kept
+  writing the old path. A failed start or reload exited with status 0. A refused
+  start deleted the existing file if it held the same number as its own process.
+  Writes are now completed or cleaned up. A failed start, or a reload that
+  cannot start the new listeners, exits with status 1. Only a file this process
+  created is removed.
+  A reload never stops the server over its PID file (owner decision). It creates
+  the new file before it removes the old one. If it cannot create the new file,
+  it logs one error with the path and the reason, applies the other new settings,
+  keeps the old file and tries again on the next reload. If the old file is gone
+  or cannot be removed, it uses the new one. Two paths to one directory entry
+  count as the same file.
+  `tests/test_pid_file_io.cpp` checks the file helpers with injected write and
+  close errors. It also runs the server's entry point through startup, SIGHUP
+  and SIGINT with scripted manager starts, without opening a listener.
 - **C14 (owner approval, 2026-12-26).** `srt_client` read at most 1316
   bytes of a message and always wrote 1316 bytes, so a recording held
   unrelated bytes after a short message and lost the end of a long one.
@@ -488,7 +505,7 @@ C, D and E, restricted to `src/`, is the same fifty-three:
 | `src/core/TSFileTimeReader.cpp` | A7 |
 | `src/core/auth_reject_cache.cpp` | C12 |
 | `src/core/auth_reject_cache.hpp` | C12 |
-| `src/core/common.cpp` | D2, E11 |
+| `src/core/common.cpp` | C15, D2, E11 |
 | `src/core/conf.cpp` | C11, D2, E8 |
 | `src/core/conf.hpp` | D2, E8 |
 | `src/core/constants.hpp` | C8 |
@@ -496,7 +513,7 @@ C, D and E, restricted to `src/`, is the same fifty-three:
 | `src/core/sls_sid.cpp` | C11, C12, E13 |
 | `src/core/sls_sid.hpp` | C11, C12 |
 | `src/sls.conf` | C12 |
-| `src/srt-live-server.cpp` | C7, C8, D2, E1, E2, E6, E7, E11 |
+| `src/srt-live-server.cpp` | C7, C8, C15, D2, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on
 `main`, add it to Section A's `Port @ main` column (if it re-implements a legacy

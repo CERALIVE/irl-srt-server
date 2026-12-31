@@ -64,6 +64,7 @@ ctest --test-dir build --output-on-failure
 | Initial accept logs, queued roles at shutdown and pending viewer keys on reload | Ledger C11, `tests/test_worker_never_waits.cpp`, `tests/test_log_pipeline.cpp` |
 | Reader byte totals: sample on the worker only | `CONFIGURATION.md` (HTTP stats), ledger C10, `tests/test_reader_bytes.cpp`, `tests/test_player_registry.cpp`, `tests/e2e/stats_snapshot.sh` |
 | Stream ID checks and refusal summaries | `CONFIGURATION.md` (Streamid routing), ledger C12 and E13, `tests/test_listener_handshake.cpp`, `tests/test_refusal_budget.cpp`, `tests/e2e/log_resilience.sh` |
+| Server PID file, startup and reload exit status | `CONFIGURATION.md` (PID file and exit status), ledger C15, `tests/test_pid_file_io.cpp` |
 | Player kick, admission caps, log redaction and async logging | [Ledger Section E](docs/notes/upstream-hardfork-sls-ledger.md#section-e--fork-only-player-admission-and-logging); `CONFIGURATION.md`; `tests/e2e/player_admission.sh` |
 
 ## HARD RULES
@@ -71,7 +72,7 @@ ctest --test-dir build --output-on-failure
 - Use installed SYSTEM libsrt; no srt submodule. The production/CI install must use the pinned CERALIVE/srt release.
 - Keep submodules: spdlog, json, thread-pool, cpp-httplib, CxxUrl.
 - Canonical/default branch is `main`; preserve `legacy` history, never force-push or delete it.
-- Server source stays upstream except ledgered, tested security ports, the C7 publisher stats fix, the C8 publisher goodbye fix (owner request, 2026-12-26), the C9 frozen worker fix, C10 reader byte totals, the C11 listener backlog fix, the C13 message size check, the C14 client recording fix, the D1 relay readiness fix and the owner-approved Section E changes (2026-11-06); this fork does not offer fixes upstream (owner decision, 2026-10-28).
+- Server source stays upstream except ledgered, tested security ports, the C7 publisher stats fix, the C8 publisher goodbye fix (owner request, 2026-12-26), the C9 frozen worker fix, C10 reader byte totals, the C11 listener backlog fix, the C13 message size check, the C14 client recording fix, the C15 PID file and exit status fix, the D1 relay readiness fix and the owner-approved Section E changes (2026-11-06); this fork does not offer fixes upstream (owner decision, 2026-10-28).
 - Keep all four libsrt pin inputs aligned; pair server and device libsrt release pins and reject retired SHAs.
 - Socket option numbers 118, 119 and 120 are ABI; never renumber them or add a compat shim to SLS.
 - Stock-libsrt negative CI passes only on SRTO_SRTLAPATCHES compile failure; never add a source fallback.

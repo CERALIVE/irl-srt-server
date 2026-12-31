@@ -77,6 +77,23 @@ target_link_options(sls_worker_wait_tests PRIVATE
 add_test(NAME worker_never_waits COMMAND sls_worker_wait_tests)
 set_tests_properties(worker_never_waits PROPERTIES TIMEOUT 60)
 
+# The server's own entry point, renamed, with its manager starts scripted by the
+# test. SRT, logging setup and the HTTP bind are stubbed, so nothing listens.
+add_library(sls_server_entry OBJECT ${PROJECT_SOURCE_DIR}/src/srt-live-server.cpp)
+target_compile_definitions(sls_server_entry PRIVATE main=pid_startup)
+target_link_libraries(sls_server_entry PRIVATE sls_core)
+add_executable(sls_pid_file_tests test_pid_file_io.cpp)
+target_link_libraries(sls_pid_file_tests PRIVATE sls_server_entry sls_core srt)
+target_link_options(sls_pid_file_tests PRIVATE
+    "LINKER:--wrap=write" "LINKER:--wrap=close" "LINKER:--wrap=bind"
+    "LINKER:--wrap=_ZN7CSLSSrt11libsrt_initEv"
+    "LINKER:--wrap=_ZN7CSLSSrt13libsrt_uninitEv"
+    "LINKER:--wrap=_Z17initialize_loggerv"
+    "LINKER:--wrap=_Z22sls_log_drain_for_exitv"
+    "LINKER:--wrap=_ZN11CSLSManager5startEv")
+add_test(NAME pid_file COMMAND sls_pid_file_tests)
+set_tests_properties(pid_file PROPERTIES TIMEOUT 30)
+
 # SRT caller driven by the e2e scripts: readers sharing one UDP port, and
 # handshake floods. Test tooling only; never installed.
 add_executable(sls_e2e_reader e2e/sls_e2e_reader.cpp)

@@ -23,6 +23,7 @@ the connection as silent, by default after the latency plus 3 seconds, and
 cannot log the size.
 
 **Publisher activity.** `GET /stats` reports `mediaBytesReceived` per publisher.
+When socket statistics are available, `pktRecvTotal` counts incoming SRT data packets including retransmissions.
 Optional `videoPicturesReceived` counts H.264 or HEVC picture starts, not decoded frames.
 The counter survives `?reset`. Pair `connectionId` with `bootEpoch` to detect
 reconnects. After 1,000 ms without media, both `bitrate` and the posted

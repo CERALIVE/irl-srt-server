@@ -6,13 +6,18 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <sstream>
 #include <string>
 #include <sys/socket.h>
 #include <unistd.h>
+#include "spdlog/sinks/ostream_sink.h"
+#include "spdlog/spdlog.h"
 
 namespace fs = std::filesystem;
 int pid_startup(int, char **);
@@ -133,9 +138,19 @@ int main()
     check(sls_write_pid(getpid()) == SLS_OK && contents(first) == mine, "initial PID");
     const fs::path occupied = root / "occupied.pid";
     std::ofstream(occupied) << "stale";
+    std::ostringstream logged;
+    auto errors = std::make_shared<spdlog::sinks::ostream_sink_mt>(logged);
+    errors->set_level(spdlog::level::err);
+    errors->set_pattern("%v");
+    spdlog::default_logger()->sinks().push_back(errors);
     check(configure(occupied) && sls_reload_pid() == SLS_ERROR && contents(first) == mine &&
               contents(occupied) == "stale" && sls_read_pid() == getpid(),
           "failed reload preserves both files");
+    spdlog::default_logger()->sinks().pop_back();
+    const std::string error = logged.str();
+    check(error.find('\n') == error.size() - 1 && error.find(occupied.string()) != std::string::npos &&
+              error.find(strerror(EEXIST)) != std::string::npos,
+          "failed reload logs one error with the path and the reason");
     check(configure(second) && sls_reload_pid() == SLS_OK && !fs::exists(first) && contents(second) == mine,
           "reload selects new path");
     check(sls_reload_pid() == SLS_OK && contents(second) == mine, "unchanged reload");
@@ -146,6 +161,12 @@ int main()
     check(sls_remove_pid() == SLS_OK && !fs::exists(second), "stop");
     check(sls_write_pid(getpid()) == SLS_OK && contents(second) == mine && sls_remove_pid() == SLS_OK,
           "restart on new path");
+    check(configure(first) && sls_reload_pid() == SLS_OK && contents(first) == mine,
+          "reload replaces a PID file that was deleted");
+    std::ofstream(first) << "1";
+    check(configure(second) && sls_reload_pid() == SLS_OK && contents(second) == mine && contents(first) == "1",
+          "reload leaves an old PID file it does not own");
+    fs::remove(second);
     sls_conf_close();
 
     // A stale file can contain our own numeric PID after PID reuse.
@@ -173,17 +194,34 @@ int main()
     status = serve([](int) { return SLS_ERROR; });
     check(status == EXIT_FAILURE && manager_starts == 1 && !fs::exists(first), "failed start reports failure");
 
+    // PID locations the server cannot use: taken, below a file, a directory, and
+    // a free path on a full disk. The last reload retries that path with space.
+    const fs::path next = root / "next.pid";
+    const fs::path unusable[] = {occupied, occupied / "next.pid", root, next};
+    const int refusals = std::size(unusable);
+    bool kept = true, moved = false;
     status = serve(
         [&](int start)
         {
-            if (start > 1)
-                return SLS_ERROR; // Only a server that ignored the occupied path gets here.
-            write_config(occupied);
+            fault = Fault::none;
+            if (start > refusals + 1)
+            {
+                moved = !fs::exists(first) && contents(next) == mine;
+                return SLS_ERROR; // Ends the run.
+            }
+            kept = kept && contents(first) == mine && contents(occupied) == "stale" && !fs::exists(next);
+            if (start <= refusals)
+                write_config(unusable[start - 1]);
+            calls = 0;
+            if (start == refusals)
+                fault = Fault::full;
             raise(SIGHUP);
             return SLS_OK;
         });
-    check(status == EXIT_FAILURE && manager_starts == 1 && !fs::exists(first) && contents(occupied) == "stale",
-          "reload onto an occupied PID file reports failure");
+    fault = Fault::none;
+    check(manager_starts > refusals && kept, "reload onto an unusable PID path keeps the server and its PID file");
+    check(status == EXIT_FAILURE && manager_starts == refusals + 2 && moved && !fs::exists(next),
+          "a later reload retries the PID path");
 
     status = serve(
         [](int start)
@@ -196,8 +234,7 @@ int main()
     check(status == EXIT_FAILURE && manager_starts == 2 && !fs::exists(first), "failed reload reports failure");
 
     // Last: nothing clears the flag SIGINT sets.
-    const fs::path next = root / "next.pid";
-    bool moved = false;
+    moved = false;
     status = serve(
         [&](int start)
         {

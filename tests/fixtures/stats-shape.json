@@ -31,6 +31,7 @@
       "pktRcvLoss": "<number>",
       "pktRcvRetrans": "<number>",
       "pktRecvNAKTotal": "<number>",
+      "pktRecvTotal": "<number>",
       "pktRetransTotal": "<number>",
       "pktSentNAKTotal": "<number>",
       "players": [

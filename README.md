@@ -312,7 +312,17 @@ There is a test tool in SLS which can be used as a performance test. It has no c
 ./srt_client -r srt://[your.sls.ip]:8080?streamid=live.sls/live/test -o [the full file name of ts file to save]
 ```
 
-The client writes exactly the bytes of each message it receives. If a write fails, it logs an error and stops.
+The first received message replaces the contents of the output file. The client
+writes exactly the received bytes and retries interrupted and short writes.
+If opening, writing or closing the file fails, the client exits with status 1.
+A partial recording may remain. A normal stop with Ctrl+C returns 0.
+
+When sending a TS file, the client checks the adjacent `.rts` timestamp cache
+against the whole source, including timing. This adds startup work. If the cache
+is stale or damaged, remove it and try again. The client creates a complete cache
+before publishing it and keeps using the same file when looping. It fills the
+last group of seven packets with null packets if needed. Normal EOF returns 0;
+a failed cache read returns 1.
 
 ## Use SLS with docker
 

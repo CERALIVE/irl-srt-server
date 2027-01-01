@@ -150,7 +150,7 @@ int main(int argc, char *argv[])
         if (SLS_OK != sls_client.push(sls_opt.srt_url, sls_opt.ts_file_name, sls_opt.loop))
         {
             spdlog::error("sls_client.push failed, exiting.");
-            return SLS_ERROR;
+            return EXIT_FAILURE;
         }
     }
     else
@@ -187,6 +187,7 @@ int main(int argc, char *argv[])
     sigaction(SIGINT, &sigIntHandler, 0);
 
     spdlog::info("SRT Live Client is running...");
+    int exit_status = EXIT_SUCCESS;
     while (!b_exit)
     {
         int ret = sls_client.handler();
@@ -200,13 +201,18 @@ int main(int argc, char *argv[])
         }
         else
         {
+            // Recording keeps the client's SLS_ERROR contract. Playback
+            // distinguishes a failed cache read from normal end of file.
+            if (ret == SLSERROR(EIO) || (ret == SLS_ERROR && sls_opt.out_file_name[0]))
+                exit_status = EXIT_FAILURE;
             break;
         }
     }
 
     spdlog::info("Stopping SLS_client");
-    sls_client.close();
+    if (sls_client.close() == SLSERROR(EIO))
+        exit_status = EXIT_FAILURE;
 
     spdlog::info("Execution finished, goodbye.");
-    return SLS_OK;
+    return exit_status;
 }

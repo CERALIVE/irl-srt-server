@@ -198,7 +198,7 @@ five Section-A ports (`b294de0`, `80f5ff4`, `fcf0df4`, `6fb21f7`, `7bfdbe8`).
 Four are `port(sls):` follow-ups that restore a CERALIVE-`master` detail the
 first port dropped, or answer a clang-tidy/clang-analyzer finding the port
 brought into the diff gate's scope; two are whitespace-only `style(core):`
-commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. C10 adds reader byte totals. C11 handles callers queued before registration. C15 covers PID files and exit status. None of them has a legacy row
+commits for the changed-lines clang-format gate. C7 fixes publisher stats, C8 the end of a publisher's stream, C9 a worker that froze. C10 adds reader byte totals. C11 handles callers queued before registration. C15 covers PID files and exit status. C16 covers standalone client file I/O. None of them has a legacy row
 because none of them corresponds to a single legacy commit.
 
 | # | `main` SHA | Subject | Files | Category | Disposition |
@@ -218,8 +218,20 @@ because none of them corresponds to a single legacy commit.
 | C13 | pending | `fix(core): refuse publisher messages the server would cut` | `src/core/SLSRole.cpp`, `src/core/SLSLogRateLimiter.cpp`, `src/core/SLSLogRateLimiter.hpp` | fix(core) | fork-only |
 | C14 | pending | `fix(client): record exactly the bytes received` | `src/core/SLSClient.cpp` | fix(client) | fork-only |
 | C15 | pending | `fix(core): write complete PID files and report failed starts and reloads` | `src/core/common.cpp`, `src/srt-live-server.cpp` | fix(core) | fork-only |
+| C16 | pending | `fix(client): finish recordings and validate timestamp caches` | `src/core/SLSClient.cpp`, `src/core/TSFileTimeReader.cpp`, `src/srt-live-client.cpp` | fix(client) | fork-only |
 
-Row count: 15.
+Row count: 16.
+
+- **C16 (standalone client, D23, D25 and D32).** C14 already writes the
+  received length. A shorter recording still kept old bytes, and a short
+  write stopped it. Truncate once and finish interrupted and short writes.
+  A7 prevented competing creates but exposed incomplete caches. Write a
+  private file, close it and link it without replacing another writer's file.
+  Compare existing records with the source and loop on the validated file.
+  Pad the last one to six packets with null packets instead of losing them.
+  Report file failures separately from EOF and intentional SIGINT.
+  `tests/test_recording_file_io.cpp` injects write faults, checks one to
+  fourteen packets, replaces a cache path and checks child exit codes.
 
 - **C15 (owner approval, 2026-12-27 and 2026-12-28; reload rule, 2026-12-31).**
   The PID writer ignored short, interrupted and failed writes, and a reload kept
@@ -455,16 +467,16 @@ The original Section E changes (E1 through E12) merged in PR #28 at `b6b1ad87f8d
 ## Exact-set check — `src/` diff vs the recorded port touch set
 
 `git diff --name-only a86dd8abd3659baea8ca8315bb4842410d4bc292..HEAD -- src/`
-lists fifty-three files. The union of the `Port @ main`
+lists fifty-four files. The union of the `Port @ main`
 column over the Section-A `port` rows plus the `Files` columns over Sections
-C, D and E, restricted to `src/`, is the same fifty-three:
+C, D and E, restricted to `src/`, is the same fifty-four:
 
 | File | Recorded by |
 |------|-------------|
 | `src/core/AsyncHttpClient.cpp` | A3, C2, E3 |
 | `src/core/AsyncHttpClient.hpp` | E3 |
 | `src/core/CMakeLists.txt` | C12, E (new sources) |
-| `src/core/SLSClient.cpp` | C14 |
+| `src/core/SLSClient.cpp` | C14, C16 |
 | `src/core/SLSEpollThread.cpp` | E10 |
 | `src/core/SLSGenerationSet.hpp` | E2 |
 | `src/core/SLSGroup.cpp` | C7, D2, E3, E4, E11 |
@@ -502,7 +514,7 @@ C, D and E, restricted to `src/`, is the same fifty-three:
 | `src/core/SLSSrt.cpp` | C9, E6 |
 | `src/core/SLSTimecode.cpp` | C7 |
 | `src/core/SLSTimecode.hpp` | C7 |
-| `src/core/TSFileTimeReader.cpp` | A7 |
+| `src/core/TSFileTimeReader.cpp` | A7, C16 |
 | `src/core/auth_reject_cache.cpp` | C12 |
 | `src/core/auth_reject_cache.hpp` | C12 |
 | `src/core/common.cpp` | C15, D2, E11 |
@@ -513,6 +525,7 @@ C, D and E, restricted to `src/`, is the same fifty-three:
 | `src/core/sls_sid.cpp` | C11, C12, E13 |
 | `src/core/sls_sid.hpp` | C11, C12 |
 | `src/sls.conf` | C12 |
+| `src/srt-live-client.cpp` | C16 |
 | `src/srt-live-server.cpp` | C7, C8, C15, D2, E1, E2, E6, E7, E11 |
 
 Neither side lists a file the other does not. When a new `src/` commit lands on

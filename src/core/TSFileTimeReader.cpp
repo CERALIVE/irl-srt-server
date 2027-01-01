@@ -60,9 +60,9 @@ bool sls_recording_write_all(int fd, const void *data, size_t size)
     return true;
 }
 
-static ssize_t read_record(int fd, uint8_t *data, size_t size)
+static int read_record(int fd, uint8_t *data, int size)
 {
-    size_t used = 0;
+    int used = 0;
     while (used < size)
     {
         ssize_t n = ::read(fd, data + used, size - used);
@@ -72,7 +72,8 @@ static ssize_t read_record(int fd, uint8_t *data, size_t size)
             return -1;
         if (!n)
             break;
-        used += n;
+        // read returns at most size - used bytes, so the sum fits in int.
+        used += static_cast<int>(n);
     }
     return used;
 }

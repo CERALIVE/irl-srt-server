@@ -42,6 +42,24 @@
 #define RTS_PACK_LEN (1316 + sizeof(int64_t))
 #define RTS_BUF_SIZE (RTS_PACK_LEN * 100)
 
+bool sls_recording_write_all(int fd, const void *data, size_t size)
+{
+    auto bytes = static_cast<const uint8_t *>(data);
+    while (size)
+    {
+        ssize_t n = ::write(fd, bytes, size);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n == 0)
+            errno = EIO;
+        if (n <= 0)
+            return false;
+        bytes += n;
+        size -= n;
+    }
+    return true;
+}
+
 CTSFileTimeReader::CTSFileTimeReader()
 {
     m_rts_fd = 0;

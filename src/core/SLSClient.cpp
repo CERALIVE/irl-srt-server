@@ -163,39 +163,21 @@ int CSLSClient::push(const char *url, const char *ts_file_name, bool loop)
 
 int sls_capture_close(int &fd)
 {
-    if (fd >= 0)
-    {
-        ::close(fd);
-        fd = -1;
-    }
-    return SLS_OK;
-}
-
-int sls_capture_write(int &fd, const char *path, const char *data, int size)
-{
     if (fd < 0)
+        return SLS_OK;
+    int ret = ::close(fd);
+    fd = -1;
+    if (ret < 0)
     {
-        if (!*path)
-            return SLS_OK;
-        fd = ::open(path, O_WRONLY | O_CREAT, S_IRUSR | S_IWUSR | S_IXUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IXOTH);
-        if (fd < 0)
-        {
-            spdlog::error("Capture open failed: {}", strerror(errno));
-            return SLS_ERROR;
-        }
-    }
-    const ssize_t written = ::write(fd, data, size);
-    if (written != size)
-    {
-        spdlog::error("Capture wrote {:d} of {:d} bytes, stopping.", written, size);
-        return SLS_ERROR;
+        spdlog::error("Capture close failed: {}", strerror(errno));
+        return SLSERROR(EIO);
     }
     return SLS_OK;
 }
 
 int CSLSClient::close()
 {
-    sls_capture_close(m_out_file);
+    int capture_status = sls_capture_close(m_out_file);
     if (0 != m_eid)
     {
         spdlog::info("[{}] CSLSClient::close, ok, url='{}'.", fmt::ptr(this), m_url);
@@ -208,7 +190,8 @@ int CSLSClient::close()
         delete m_ts_file_time_reader;
         m_ts_file_time_reader = NULL;
     }
-    return CSLSRelay::close();
+    int relay_status = CSLSRelay::close();
+    return capture_status != SLS_OK ? capture_status : relay_status;
 }
 
 int CSLSClient::handler()
@@ -280,6 +263,29 @@ int CSLSClient::write_data_handler()
         m_invalid_begin_tm = sls_gettime_ms();
     }
     return n;
+}
+
+bool sls_recording_write_all(int fd, const void *data, size_t size);
+
+int sls_capture_write(int &fd, const char *path, const char *data, int size)
+{
+    if (fd < 0)
+    {
+        if (!*path)
+            return SLS_OK;
+        fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd < 0)
+        {
+            spdlog::error("Capture open failed: {}", strerror(errno));
+            return SLSERROR(EIO);
+        }
+    }
+    if (!sls_recording_write_all(fd, data, size))
+    {
+        spdlog::error("Capture write failed: {}", strerror(errno));
+        return SLSERROR(EIO);
+    }
+    return SLS_OK;
 }
 
 int CSLSClient::read_data_handler()

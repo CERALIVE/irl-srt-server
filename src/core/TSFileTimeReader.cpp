@@ -39,7 +39,7 @@
 #include "TSFileTimeReader.hpp"
 #include "util.hpp"
 
-#define RTS_PACK_LEN (1316 + sizeof(int64_t))
+#define RTS_PACK_LEN (TS_UDP_LEN + sizeof(int64_t))
 #define RTS_BUF_SIZE (RTS_PACK_LEN * 100)
 
 bool sls_recording_write_all(int fd, const void *data, size_t size)
@@ -60,9 +60,26 @@ bool sls_recording_write_all(int fd, const void *data, size_t size)
     return true;
 }
 
+static ssize_t read_record(int fd, uint8_t *data, size_t size)
+{
+    size_t used = 0;
+    while (used < size)
+    {
+        ssize_t n = ::read(fd, data + used, size - used);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return -1;
+        if (!n)
+            break;
+        used += n;
+    }
+    return used;
+}
+
 CTSFileTimeReader::CTSFileTimeReader()
 {
-    m_rts_fd = 0;
+    m_rts_fd = -1;
     m_loop = true;
     m_dts_pid = INVALID_PID;
     m_dts = INVALID_DTS_PTS;
@@ -73,7 +90,10 @@ CTSFileTimeReader::CTSFileTimeReader()
     memset(m_file_name, 0, URL_MAX_LEN);
 }
 
-CTSFileTimeReader::~CTSFileTimeReader() {}
+CTSFileTimeReader::~CTSFileTimeReader()
+{
+    close();
+}
 
 int CTSFileTimeReader::open(const char *ts_file_name, bool loop)
 {
@@ -83,18 +103,10 @@ int CTSFileTimeReader::open(const char *ts_file_name, bool loop)
         return SLS_ERROR;
     }
 
-    int ret = generate_rts_file(ts_file_name);
-    if (SLS_OK != ret)
+    if (generate_rts_file(ts_file_name) != SLS_OK)
     {
-        spdlog::error("[{}] CTSFileTimeReader::open， generate_rts_file failed, '{}'.", fmt::ptr(this), ts_file_name);
-    }
-
-    m_rts_fd = ::open(m_file_name, O_RDONLY);
-    if (m_rts_fd <= 0)
-    {
-        spdlog::error("[{}] CTSFileTimeReader::open, open file='{}' failed, '{}'.", fmt::ptr(this), ts_file_name,
-                      strerror(errno));
-        return ret;
+        spdlog::error("Cannot prepare timestamp cache for '{}'", ts_file_name);
+        return SLS_ERROR;
     }
     m_array_data.setSize(RTS_BUF_SIZE);
 
@@ -107,12 +119,12 @@ int CTSFileTimeReader::open(const char *ts_file_name, bool loop)
 
 int CTSFileTimeReader::close()
 {
-    if (m_rts_fd > 0)
+    if (m_rts_fd >= 0)
     {
         spdlog::info("[{}] CTSFileTimeReader::close, ok, fd={:d}, file_name='{}'.", fmt::ptr(this), m_rts_fd,
                      m_file_name);
         ::close(m_rts_fd);
-        m_rts_fd = 0;
+        m_rts_fd = -1;
     }
     return SLS_OK;
 }
@@ -120,57 +132,33 @@ int CTSFileTimeReader::close()
 int CTSFileTimeReader::get(uint8_t *data, int size, int64_t &tm_ms, bool &jitter)
 {
     jitter = false;
-    if (m_rts_fd <= 0)
+    if (m_rts_fd < 0)
     {
         spdlog::error("[{}] CTSFileTimeReader::get, failed, fd={:d}, file_name='{}'.", fmt::ptr(this), m_rts_fd,
                       m_file_name);
-        return SLS_ERROR;
+        return SLSERROR(EIO);
     }
 
     if (m_array_data.count() == 0)
     {
         uint8_t rts_data[RTS_BUF_SIZE];
-        int n = ::read(m_rts_fd, rts_data, RTS_BUF_SIZE);
-        if (n > 0)
+        int n = read_record(m_rts_fd, rts_data, RTS_BUF_SIZE);
+        if (n == 0 && !m_loop && m_readed_count > 0)
+            return SLSERROR_EOF;
+        if (n == 0 && m_loop)
         {
-            m_array_data.put(rts_data, n);
-        }
-        else
-        {
-            if (!m_loop)
-            {
-                spdlog::error("[{}] CTSFileTimeReader::get, file end, file='{}'.", fmt::ptr(this), m_file_name);
-                return SLS_ERROR;
-            }
-            spdlog::info("[{}] CTSFileTimeReader::get, loop=1, reopen file='{}'.", fmt::ptr(this), m_file_name);
-            // 1. read data from header again.
-            ::close(m_rts_fd);
-            m_rts_fd = ::open(m_file_name, O_RDONLY);
-            if (0 == m_rts_fd)
-            {
-                spdlog::info("[{}] CTSFileTimeReader::get, open file='{}' failed, '{}'.", fmt::ptr(this), m_file_name,
-                             strerror(errno));
-                return SLS_OK;
-            }
+            // Keep the validated inode even if the path has since changed.
+            if (lseek(m_rts_fd, 0, SEEK_SET) < 0)
+                return SLSERROR(EIO);
             m_readed_count = 0;
-            n = ::read(m_rts_fd, rts_data, RTS_BUF_SIZE);
-            if (n > 0)
-            {
-                m_array_data.put(rts_data, n);
-            }
-            else
-            {
-                spdlog::error("[{}] CTSFileTimeReader::get, read data failed, '{}'.", fmt::ptr(this), strerror(errno));
-                return SLS_ERROR;
-            }
+            n = read_record(m_rts_fd, rts_data, RTS_BUF_SIZE);
         }
-    }
-
-    if (m_array_data.count() == 0)
-    {
-        spdlog::error("[{}] CTSFileTimeReader::get, failed, m_array.count() is zero, file_name='{}'.", fmt::ptr(this),
-                      m_file_name);
-        return SLS_ERROR;
+        if (n <= 0 || n % RTS_PACK_LEN)
+        {
+            spdlog::error("Timestamp cache read failed or incomplete: '{}'", m_file_name);
+            return SLSERROR(EIO);
+        }
+        m_array_data.put(rts_data, n);
     }
 
     int64_t rts = INVALID_DTS_PTS;
@@ -179,7 +167,7 @@ int CTSFileTimeReader::get(uint8_t *data, int size, int64_t &tm_ms, bool &jitter
     {
         spdlog::error("[{}] CTSFileTimeReader::get, failed, m_array_data.get rts, file='{}', ret={:d}.", fmt::ptr(this),
                       m_file_name, ret);
-        return SLS_ERROR;
+        return SLSERROR(EIO);
     }
     tm_ms = rts / 90; // rts is 90K clock
 
@@ -192,7 +180,7 @@ int CTSFileTimeReader::get(uint8_t *data, int size, int64_t &tm_ms, bool &jitter
     {
         spdlog::error("[{}] CTSFileTimeReader::get, failed, m_array_data.get data, file='{}', ret={:d}, not {:d}.",
                       fmt::ptr(this), m_file_name, ret, size);
-        return SLS_ERROR;
+        return SLSERROR(EIO);
     }
     return SLS_OK;
 }
@@ -206,9 +194,10 @@ int64_t CTSFileTimeReader::generate_rts_file(const char *ts_file_name)
                      ts_file_name);
         return ret;
     }
-    char rts_file_name[URL_MAX_LEN] = {0};
-    snprintf(rts_file_name, sizeof(rts_file_name), "%s.rts", ts_file_name);
-    strlcpy(m_file_name, rts_file_name, sizeof(m_file_name));
+    close();
+    int length = snprintf(m_file_name, sizeof(m_file_name), "%s.rts", ts_file_name);
+    if (length < 0 || size_t(length) >= sizeof(m_file_name))
+        return SLS_ERROR;
 
     int ts_fd = ::open(ts_file_name, O_RDONLY);
     if (ts_fd < 0)
@@ -218,38 +207,70 @@ int64_t CTSFileTimeReader::generate_rts_file(const char *ts_file_name)
         return ret;
     }
 
-    // O_EXCL makes existence and creation one atomic step. A separate stat()
-    // pre-check leaves a window in which a second generator creates the file
-    // between the check and the open, and both then write the same .rts.
-    // EEXIST is the "already generated" answer the pre-check used to give.
-    m_rts_fd = ::open(rts_file_name, O_WRONLY | O_CREAT | O_EXCL,
-                      S_IRUSR | S_IWUSR | S_IXUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IXOTH);
-    if (m_rts_fd < 0)
+    // The format has no source identity or checksum. Verify existing records
+    // against the source, including timestamps, rather than trusting file size.
+    int cache = ::open(m_file_name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    bool creating = cache < 0 && errno == ENOENT;
+    std::string temp = std::string(m_file_name) + ".XXXXXX";
+    if (creating)
+        cache = mkstemp(temp.data());
+    struct stat st;
+    if (cache < 0 || fstat(cache, &st) < 0 || !S_ISREG(st.st_mode))
     {
-        if (errno == EEXIST)
-        {
-            spdlog::info("[{}] CTSFileTimeReader::generate_rts_file, ts_file_name='{}' exists.", fmt::ptr(this),
-                         rts_file_name);
-            ::close(ts_fd);
-            return SLS_OK;
-        }
-        spdlog::info("[{}] CTSFileTimeReader::generate_rts_file, create file='{}' failed, '{}'.", fmt::ptr(this),
-                     rts_file_name, strerror(errno));
+        if (cache >= 0)
+            ::close(cache);
+        if (creating && cache >= 0)
+            unlink(temp.c_str());
         ::close(ts_fd);
-        return ret;
+        return SLS_ERROR;
     }
 
     m_array_data.setSize(TS_UDP_LEN * 1000);
+    m_dts = INVALID_DTS_PTS;
+    m_udp_duration = 0;
+    auto emit = [&](int64_t timestamp)
+    {
+        uint8_t record[RTS_PACK_LEN];
+        memcpy(record, &timestamp, sizeof(timestamp));
+        auto payload = record + sizeof(timestamp);
+        int used = m_array_data.get(payload, TS_UDP_LEN);
+        if (used <= 0 || used % TS_PACK_LEN)
+            return false;
+        for (int i = used; i < TS_UDP_LEN; i += TS_PACK_LEN)
+        {
+            memset(payload + i, 0xff, TS_PACK_LEN);
+            payload[i] = 0x47;
+            payload[i + 1] = 0x1f;
+            payload[i + 3] = 0x10;
+        }
+        if (creating)
+        {
+            if (sls_recording_write_all(cache, record, sizeof(record)))
+                return true;
+            spdlog::error("Timestamp cache write failed: {}", strerror(errno));
+            return false;
+        }
+        uint8_t existing[RTS_PACK_LEN];
+        return read_record(cache, existing, sizeof(existing)) == sizeof(existing) &&
+               memcmp(record, existing, sizeof(record)) == 0;
+    };
+
     uint8_t ts_pack[TS_PACK_LEN] = {0};
     int ts_index = 0;
     int dts_index = 0;
     ts_info ti;
     sls_init_ts_info(&ti);
-    while (true)
+    bool ok = true;
+    while (ok)
     {
-        int n = read(ts_fd, ts_pack, TS_PACK_LEN);
-        if (n < TS_PACK_LEN)
+        int n = read_record(ts_fd, ts_pack, TS_PACK_LEN);
+        if (n == 0)
             break;
+        if (n != TS_PACK_LEN || ts_pack[0] != TS_SYNC_BYTE)
+        {
+            ok = false;
+            break;
+        }
         sls_parse_ts_info((const uint8_t *)ts_pack, TS_PACK_LEN, &ti);
         if (INVALID_DTS_PTS == ti.dts)
         {
@@ -281,18 +302,9 @@ int64_t CTSFileTimeReader::generate_rts_file(const char *ts_file_name)
         {
             m_udp_duration = (ti.dts - m_dts) / ts_udp_count;
             int64_t rts = m_dts;
-            uint8_t rts_data[TS_UDP_LEN];
-            uint8_t p[8] = {0};
-            for (int i = 0; i < ts_udp_count; i++)
+            for (int i = 0; ok && i < ts_udp_count; i++)
             {
-                int n = m_array_data.get(rts_data, TS_UDP_LEN);
-                if (n != TS_UDP_LEN)
-                {
-                    spdlog::info("ts2es: m_array_data.get, wrong n={:d}, not {:d}.", n, TS_UDP_LEN);
-                    break;
-                }
-                write(m_rts_fd, &rts, sizeof(rts));
-                write(m_rts_fd, rts_data, TS_UDP_LEN);
+                ok = emit(rts);
                 rts += m_udp_duration;
             }
             m_dts = ti.dts;
@@ -308,44 +320,35 @@ int64_t CTSFileTimeReader::generate_rts_file(const char *ts_file_name)
         ts_index++;
         dts_index++;
     }
-    // last data in m_array_data
     int64_t rts = m_dts;
-    int ts_count = m_array_data.count();
-    int ts_udp_count = ts_count / TS_UDP_LEN;
-    int n = 0;
-    uint8_t udp_data[TS_UDP_LEN];
-    if (ts_udp_count > 0)
+    while (ok && m_array_data.count())
     {
-        for (int i = 0; i < ts_udp_count + 1; i++)
-        {
-            n = m_array_data.get(udp_data, TS_UDP_LEN);
-            if (n != TS_UDP_LEN)
-            {
-                break;
-            }
-            write(m_rts_fd, &rts, sizeof(rts));
-            write(m_rts_fd, udp_data, TS_UDP_LEN);
-            rts += m_udp_duration;
-        }
+        ok = emit(rts);
+        rts += m_udp_duration;
     }
-    // remainder
-    if (n > 0)
-    {
-        // fill the remainder with null packet
-        for (int i = n; i < TS_UDP_LEN;)
-        {
-            udp_data[i] = 0x47;
-            udp_data[i + 1] = 0x1F;
-            udp_data[i + 2] = 0xFF;
-            i += TS_PACK_LEN;
-        }
-        write(m_rts_fd, &rts, sizeof(rts));
-        write(m_rts_fd, udp_data, TS_UDP_LEN);
-    }
-
     ::close(ts_fd);
-    ::close(m_rts_fd);
-    spdlog::info("[{}] CTSFileTimeReader::generate_rts_file, ok, file='{}'.", fmt::ptr(this), rts_file_name);
-
+    ok = ok && ts_index > 0;
+    if (creating)
+    {
+        // Publish only a closed, complete file. link never overwrites a
+        // concurrent generator's result; this reader keeps its own copy.
+        if (::close(cache) < 0)
+            ok = false;
+        cache = ok ? ::open(temp.c_str(), O_RDONLY | O_NOFOLLOW) : -1;
+        ok = cache >= 0 && (::link(temp.c_str(), m_file_name) == 0 || errno == EEXIST);
+        ::unlink(temp.c_str());
+    }
+    else
+    {
+        uint8_t extra;
+        ok = ok && read_record(cache, &extra, 1) == 0 && lseek(cache, 0, SEEK_SET) == 0;
+    }
+    if (!ok)
+    {
+        if (cache >= 0)
+            ::close(cache);
+        return SLS_ERROR;
+    }
+    m_rts_fd = cache;
     return SLS_OK;
 }

@@ -276,7 +276,8 @@ enum class Run
     read_error,
     eof,
     stop,
-    close_error
+    close_error,
+    invalid_cache
 };
 Run scenario;
 
@@ -291,7 +292,10 @@ struct FileClient
 
     int push(const char *, const char *name, bool loop)
     {
-        if (reader.open(name, loop) != SLS_OK)
+        int status = reader.open(name, loop);
+        if (scenario == Run::invalid_cache)
+            return status;
+        if (status != SLS_OK)
             _exit(90);
         if (scenario == Run::read_error)
             std::filesystem::resize_file(std::string(name) + ".rts", 9);
@@ -321,7 +325,7 @@ struct FileClient
             fault = Fault::partial_failure;
         int ret = sls_capture_write(fd, path.c_str(), bytes.data(), bytes.size());
         if (ret != SLS_OK)
-            return ret;
+            return SLS_ERROR; // Same public result as CSLSClient::read_data_handler.
         raise(SIGINT);
         return TS_UDP_LEN;
     }
@@ -345,12 +349,15 @@ struct FileClient
 
 TEST_CASE("recording CLI reports file failures but accepts EOF and intentional SIGINT")
 {
-    for (auto run : {Run::write_error, Run::open_error, Run::read_error, Run::eof, Run::stop, Run::close_error})
+    for (auto run : {Run::write_error, Run::open_error, Run::read_error, Run::eof, Run::stop, Run::close_error,
+                     Run::invalid_cache})
     {
         Recording f;
-        bool input = run == Run::eof || run == Run::read_error;
+        bool input = run == Run::eof || run == Run::read_error || run == Run::invalid_cache;
         if (input)
             save(f.ts, video(7));
+        if (run == Run::invalid_cache)
+            save(f.cache, "broken");
         std::string path = run == Run::open_error ? f.dir : f.ts;
         std::cout.flush();
         fflush(nullptr);
@@ -368,7 +375,8 @@ TEST_CASE("recording CLI reports file failures but accepts EOF and intentional S
         int status;
         REQUIRE(waitpid(child, &status, 0) == child);
         REQUIRE(WIFEXITED(status));
-        const char *names[] = {"partial write", "open", "cache read", "EOF", "SIGINT", "close after SIGINT"};
+        const char *names[] = {"partial write",      "open",         "cache read", "EOF", "SIGINT",
+                               "close after SIGINT", "invalid cache"};
         MESSAGE(std::string(names[int(run)]) << " exit=" << WEXITSTATUS(status));
         CHECK(WEXITSTATUS(status) == ((run == Run::eof || run == Run::stop) ? 0 : 1));
         if (run == Run::write_error)

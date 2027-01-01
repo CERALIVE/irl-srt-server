@@ -236,7 +236,7 @@ int CSLSClient::write_data_handler()
     ret = m_ts_file_time_reader->get(szData, TS_UDP_LEN, tm_ms, jitter);
     if (SLS_OK != ret)
     {
-        return SLS_ERROR;
+        return ret;
     }
     // write data
     int n = m_srt->libsrt_write((char *)szData, TS_UDP_LEN);
